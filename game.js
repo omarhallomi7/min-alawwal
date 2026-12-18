@@ -140,7 +140,8 @@ function home() {
       </div>
       <div class="card stack">
         <h2>أنا لاعب</h2>
-        <p>امسح الباركود من تلفون الحكم، أو اكتب كود الغرفة:</p>
+        <button id="scanBtn" class="wide">امسح باركود الحكم</button>
+        <p>أو اكتب كود الغرفة:</p>
         <form id="joinForm" class="row"><input id="codeIn" type="text" maxlength="6" placeholder="مثلاً K7QX" autocomplete="off" style="flex:1;direction:ltr;text-transform:uppercase"><button>ادخل</button></form>
       </div>
     </div>
@@ -163,6 +164,7 @@ function home() {
   setupInstall();
   document.getElementById('newHost').onclick = () => { store.del('min-alawwal-host'); startHost(null); };
   const r = document.getElementById('resume'); if (r) r.onclick = () => startHost(saved);
+  document.getElementById('scanBtn').onclick = scan;
   document.getElementById('joinForm').onsubmit = e => {
     e.preventDefault();
     const c = document.getElementById('codeIn').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -357,6 +359,7 @@ function startHost(resume) {
         <div class="card stack">
           <h2>خلي الشباب يدخلوا</h2>
           <div class="qr">${qrImg}</div>
+          <p class="muted">اللي عنده التطبيق: يفتحه ويكبس "امسح باركود الحكم". واللي ما عنده: يمسح بكاميرا التلفون.</p>
           <div class="code">${esc(S.code)}</div>
           <div class="link">${esc(u)}</div>
           <div class="row"><button class="ghost" style="background:var(--soft);color:var(--ink);flex:1" data-a="copy">انسخ اللينك</button><button class="ghost" style="background:var(--soft);color:var(--ink);flex:1" data-a="share">شارك</button></div>
@@ -496,6 +499,55 @@ function startPlayer(code) {
       <input id="nameIn" type="text" maxlength="20" placeholder="اسمك أو اسم فريقك" value="${esc(last)}" autocomplete="nickname"><button class="wide">ادخل اللعبة</button></form>`;
   }
   render();
+}
+
+// ============ ماسح الباركود ============
+function codeFrom(text) {
+  text = String(text || '').trim();
+  try { const u = new URL(text); const r = u.searchParams.get('room'); if (r) return r; } catch {}
+  return /^[A-Za-z0-9]{4,6}$/.test(text) ? text : '';
+}
+async function scan() {
+  const ov = document.createElement('div');
+  ov.className = 'scanner';
+  ov.innerHTML = '<div class="scanbox"><video playsinline muted></video><div class="frame"></div></div><p id="scanMsg">وجّه الكاميرا على باركود الحكم</p><button class="ghost" id="scanClose">سكّر</button>';
+  document.body.appendChild(ov);
+  const video = ov.querySelector('video'), msg = ov.querySelector('#scanMsg');
+  let stream = null, alive = true;
+  const close = () => { alive = false; if (stream) stream.getTracks().forEach(t => t.stop()); ov.remove(); };
+  ov.querySelector('#scanClose').onclick = close;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+  } catch {
+    msg.textContent = 'ما قدرنا نفتح الكاميرا. اسمح للتطبيق يستعمل الكاميرا من الإعدادات، أو اكتب كود الغرفة.';
+    return;
+  }
+  if (!alive) { stream.getTracks().forEach(t => t.stop()); return; }
+  video.srcObject = stream;
+  try { await video.play(); } catch {}
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const detector = 'BarcodeDetector' in window ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+  const done = code => { close(); vibrate(80); location.href = joinUrl(code.toUpperCase()); };
+  const tick = async () => {
+    if (!alive) return;
+    if (video.readyState >= 2 && video.videoWidth) {
+      let text = '';
+      try {
+        if (detector) { const r = await detector.detect(video); if (r[0]) text = r[0].rawValue; }
+        else {
+          const w = 480, h = Math.round(video.videoHeight * w / video.videoWidth);
+          canvas.width = w; canvas.height = h; ctx.drawImage(video, 0, 0, w, h);
+          const r = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+          if (r) text = r.data;
+        }
+      } catch {}
+      const code = codeFrom(text);
+      if (code) return done(code);
+      if (text) msg.textContent = 'هاد مش باركود اللعبة';
+    }
+    setTimeout(tick, 150);
+  };
+  tick();
 }
 
 // ============ تنزيل التطبيق ============

@@ -110,3 +110,9 @@ button.ans:hover:not(:disabled){border-color:var(--blue)}
 .winner{text-align:center;padding:20px 0}
 .winner .big{font-size:clamp(40px,10vw,64px);color:var(--yel)}
 .err{background:var(--bad);color:#fff;padding:12px;border-radius:12px;margin:10px 0}
+
+/* scanner */
+.scanner{position:fixed;inset:0;z-index:50;background:#000c;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px;text-align:center}
+.scanbox{position:relative;width:min(86vw,360px);aspect-ratio:1;border-radius:20px;overflow:hidden;background:#000}
+.scanbox video{width:100%;height:100%;object-fit:cover}
+.scanbox .frame{position:absolute;inset:14%;border:4px solid var(--yel);border-radius:16px;box-shadow:0 0 0 999px #0006}
