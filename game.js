@@ -29,10 +29,10 @@ const CATS = [...new Set(BANK.map(q => q.cat))].sort((a, b) => rank(a) - rank(b)
 // ============ ثوابت اللعبة ============
 const JOKERS = { dbl: 'دبل ×2', pass: 'مرّر', hint: 'تلميح' };
 const REACTS = ['😂', '🔥', '😱', '👏', '🤡', '😤'];
-const STREAK = 3, STREAK_BONUS = 5, GRACE = 1500;
-// تجربة: لما يخلص الوقت ما ينتقل الدور لحاله — الحكم هو اللي بيقرر
-const REF_DECIDES = DEMO, DEF_TIMER = DEMO ? 30 : 15;
-const TIMER_OPTS = DEMO ? [[0, 'بدون'], [20, '20'], [30, '30 ثانية'], [45, '45'], [60, '60']] : [[0, 'بدون'], [10, '10 ثواني'], [15, '15'], [20, '20']];
+const STREAK = 3, STREAK_BONUS = 5;
+// لما يخلص الوقت ما ينتقل الدور لحاله — الحكم هو اللي بيقرر
+const DEF_TIMER = 30;
+const TIMER_OPTS = [[0, 'بدون'], [20, '20'], [30, '30 ثانية'], [45, '45'], [60, '60']];
 const firstLetter = t => (String(t).replace(/^ال/, '').match(/[\p{L}\p{N}]/u) || ['؟'])[0];
 
 // ============ أصوات ============
@@ -376,15 +376,11 @@ function startHost(resume) {
     clearTimeout(tT);
     if (S.phase !== 'answer' || !S.deadline) return;
     const turn = S.turn, dl = S.deadline;
-    if (REF_DECIDES) {
-      if (S.timeup) return;
-      tT = setTimeout(() => {
-        if (S.phase !== 'answer' || S.turn !== turn || S.deadline !== dl) return;
-        S.timeup = true; S.msg = `خلص الوقت على ${nm(turn)} — الحكم بيقرر: صح ولا غلط؟`; sfx.miss(); commit('timeup');
-      }, Math.max(0, dl - Date.now()) + 300);
-      return;
-    }
-    tT = setTimeout(() => { if (S.phase === 'answer' && S.turn === turn && S.deadline === dl) A.wrong('timeout'); }, Math.max(0, dl - Date.now()) + GRACE);
+    if (S.timeup) return;
+    tT = setTimeout(() => {
+      if (S.phase !== 'answer' || S.turn !== turn || S.deadline !== dl) return;
+      S.timeup = true; S.msg = `خلص الوقت على ${nm(turn)} — الحكم بيقرر: صح ولا غلط؟`; sfx.miss(); commit('timeup');
+    }, Math.max(0, dl - Date.now()) + 300);
   }
 
   function pub() {
@@ -599,8 +595,8 @@ function startHost(resume) {
       banner = `<div class="turnbar p${ti}"><small>الدور لـ</small>${esc(nm(S.turn))}${S.dbl[S.turn] ? ' <span class="bdg x2">×2</span>' : ''}</div>
         ${S.set.timer ? timerHtml(S.paused) : ''}
         ${S.set.jokers ? `<p class="muted center">جوكرات ${esc(nm(S.turn))} (اللاعب بيلعبها من تلفونه، أو إنت عنه):</p>${jokerRow(S.turn, 'data-a="joker" data-v')}` : ''}`;
-      if (REF_DECIDES) banner += `<div class="decide${S.timeup ? ' up' : ''}">${S.timeup ? '<b>⏰ خلص الوقت!</b>' : ''}<span>الدور ما بينتقل إلا لما تقرر إنت:</span><span>✓ إذا جوابه صح ← اكبس عليه من القائمة تحت</span><span>✗ إذا غلط أو ما جاوب ← اكبس "غلط"</span></div>`;
-      ctrl = `<button class="bad" data-a="wrong">${REF_DECIDES ? (S.misses >= 1 ? 'غلط ✗ — خلص السؤال' : `غلط ✗ — انقل الدور لـ ${esc(nm(other(S.turn)))}`) : 'غلط / ما بعرف ✗'}</button>${S.set.timer && !S.timeup ? `<button class="ghost" data-a="pause">${S.paused ? '▶ كمّل الوقت' : '⏸ وقّف الوقت'}</button>` : ''}${S.timeup ? '<button class="ghost" data-a="more">⏱ أعطيه وقت كمان</button>' : ''}<button class="ghost" data-a="endq">أنهِ السؤال</button>`;
+      banner += `<div class="decide${S.timeup ? ' up' : ''}">${S.timeup ? '<b>⏰ خلص الوقت!</b>' : ''}<span>الدور ما بينتقل إلا لما تقرر إنت:</span><span>✓ إذا جوابه صح ← اكبس عليه من القائمة تحت</span><span>✗ إذا غلط أو ما جاوب ← اكبس "غلط"</span></div>`;
+      ctrl = `<button class="bad" data-a="wrong">${S.misses >= 1 ? 'غلط ✗ — خلص السؤال' : `غلط ✗ — انقل الدور لـ ${esc(nm(other(S.turn)))}`}</button>${S.set.timer && !S.timeup ? `<button class="ghost" data-a="pause">${S.paused ? '▶ كمّل الوقت' : '⏸ وقّف الوقت'}</button>` : ''}${S.timeup ? '<button class="ghost" data-a="more">⏱ أعطيه وقت كمان</button>' : ''}<button class="ghost" data-a="endq">أنهِ السؤال</button>`;
     } else if (S.phase === 'reveal') {
       ctrl = `<button class="hot" data-a="next">${S.qi + 1 >= S.qList.length ? 'شوف النتيجة النهائية' : 'السؤال الجاي ←'}</button>`;
     }
