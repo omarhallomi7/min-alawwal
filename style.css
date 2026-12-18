@@ -136,7 +136,7 @@ button.ans:active{transform:translateY(3px)}
 .ans.miss{background:#3b3360;border-color:#4d4577;color:#d2cbf0}
 .ans.miss .rk{background:#8f86b8;box-shadow:none}
 .ans.top{border-color:var(--gold);box-shadow:0 0 0 3px rgba(255,200,61,.45),0 4px 0 #120638}
-.ans:disabled{opacity:1;cursor:default}
+.ans:disabled{opacity:1;cursor:default;filter:none}
 .ans.flip{animation:flip .55s cubic-bezier(.3,1.4,.6,1) both;animation-delay:calc(var(--d,0) * 50ms)}
 @keyframes flip{from{transform:perspective(600px) rotateX(-90deg);opacity:0}to{transform:none;opacity:1}}
 .tag{font-size:11px;background:var(--gold);color:#2a1200;border-radius:99px;padding:1px 8px;margin-inline-start:6px;font-weight:800}
@@ -198,5 +198,67 @@ button.ans:active{transform:translateY(3px)}
 .scanbox{position:relative;width:min(86vw,360px);aspect-ratio:1;border-radius:22px;overflow:hidden;background:#000;box-shadow:0 0 0 6px var(--gold)}
 .scanbox video{width:100%;height:100%;object-fit:cover}
 .scanbox .frame{position:absolute;inset:14%;border:4px solid var(--gold);border-radius:16px;box-shadow:0 0 0 999px #0007}
+
+/* زر الصوت */
+.iconbtn{min-height:40px;width:44px;padding:0;font-size:18px;border-radius:99px;background:rgba(0,0,0,.3);border:1px solid var(--line);box-shadow:none}
+
+/* شارات على كرت اللاعب */
+.bdg{display:inline-block;font-size:12px;font-weight:800;border-radius:99px;padding:0 8px;margin-inline-start:6px;vertical-align:middle}
+.bdg.x2{background:#fff;color:#2a1200;animation:beat .9s ease-in-out infinite}
+.bdg.fire{background:#2a1200;color:var(--gold)}
+
+/* مؤقت الجواب */
+.timer{display:flex;align-items:center;gap:12px;margin:10px 0;padding:8px 12px;border-radius:16px;background:rgba(0,0,0,.25);border:1px solid var(--line)}
+.timer b{font-family:Lalezar,sans-serif;font-weight:400;font-size:32px;line-height:1;min-width:44px;text-align:center;color:var(--gold)}
+.tbar{flex:1;height:14px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden}
+.tbar i{display:block;height:100%;width:100%;border-radius:99px;background:linear-gradient(90deg,#3dffa0,var(--gold));transition:width .15s linear}
+.timer.hurry{border-color:var(--red);animation:shake .3s infinite}
+.timer.hurry b{color:#ff6b80}
+.timer.hurry .tbar i{background:linear-gradient(90deg,var(--red),#ff8a99)}
+.timer.paused{justify-content:center;color:var(--muted);font-weight:800}
+@keyframes shake{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+
+/* الجوكرات */
+.jokers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
+.jk{min-height:56px;font-size:16px;border-radius:14px;color:#fff;border:2px solid rgba(255,255,255,.35)}
+.jk.dbl{background:linear-gradient(#ff8a3d,#e5530b);box-shadow:0 4px 0 #7a2a00}
+.jk.pass{background:linear-gradient(#a77bff,#6b3cff);box-shadow:0 4px 0 #2e1380}
+.jk.hint{background:linear-gradient(#3de0a0,#11a36b);box-shadow:0 4px 0 #075a3a}
+.jk:disabled{opacity:.3;filter:grayscale(1)}
+
+/* السؤال الذهبي */
+.qcard.golden{background:linear-gradient(160deg,#fff3c4,#ffd866);box-shadow:0 6px 0 var(--gold2),0 0 40px rgba(255,200,61,.6)}
+.qcard.golden .catb{background:#2a1200;color:var(--gold)}
+.gnote{font-weight:800;color:#7a2a00;margin-bottom:4px}
+
+/* التلميح */
+.tag.hintt{background:#11a36b;color:#fff}
+.ans.hinted .tx{letter-spacing:0;color:#7dffc8;font-size:20px}
+
+/* ردود الفعل */
+.reacts{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;justify-content:center;gap:6px;
+  padding:8px max(10px,env(safe-area-inset-left)) max(8px,env(safe-area-inset-bottom));
+  background:linear-gradient(transparent,rgba(10,3,30,.92) 35%)}
+.reacts button{min-height:48px;width:48px;padding:0;font-size:24px;border-radius:50%;background:rgba(255,255,255,.1);border:1px solid var(--line);box-shadow:none}
+.reacts button:active{transform:scale(1.3)}
+body.has-reacts main{padding-bottom:110px}
+.fly{position:fixed;bottom:80px;z-index:55;pointer-events:none;display:flex;flex-direction:column;align-items:center;animation:floatup 2.5s ease-out forwards}
+.fly span{font-size:46px;line-height:1;filter:drop-shadow(0 4px 6px rgba(0,0,0,.5))}
+.fly small{font-size:11px;font-weight:800;border-radius:99px;padding:0 8px;margin-top:2px;background:#fff;color:#1a0f3a}
+.fly.f0 small{background:var(--a);color:#fff}.fly.f1 small{background:var(--b);color:#05222e}
+@keyframes floatup{0%{transform:translateY(20px) scale(.4);opacity:0}15%{transform:translateY(0) scale(1.15);opacity:1}100%{transform:translateY(-55vh) scale(1);opacity:0}}
+
+/* ملك القعدات */
+.hall{margin-top:16px}
+.ranks{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.ranks li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:var(--soft);font-weight:800}
+.ranks li.king{background:linear-gradient(150deg,#ffd866,var(--gold));color:#2a1200;box-shadow:0 4px 0 var(--gold2)}
+.ranks li.king .muted{color:#7a2a00}
+.ranks .pos{width:30px;text-align:center;font-size:18px}
+.ranks .w{white-space:nowrap}
+.games{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:4px}
+.games li{padding:6px 0;border-bottom:1px solid var(--line)}
+details summary{cursor:pointer;font-weight:800;color:var(--muted);min-height:32px}
+.kingline{font-size:17px;margin:4px 0 0}
 
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

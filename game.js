@@ -21,9 +21,16 @@ const BANK = (window.QUESTIONS || []).map((q, id) => {
 });
 const CATS = [...new Set(BANK.map(q => q.cat))];
 
+// ============ ثوابت اللعبة ============
+const JOKERS = { dbl: 'دبل ×2', pass: 'مرّر', hint: 'تلميح' };
+const REACTS = ['😂', '🔥', '😱', '👏', '🤡', '😤'];
+const STREAK = 3, STREAK_BONUS = 5, GRACE = 1500;
+const firstLetter = t => (String(t).replace(/^ال/, '').match(/[\p{L}\p{N}]/u) || ['؟'])[0];
+
 // ============ أصوات ============
-let actx;
+let actx, muted = !!store.get('min-alawwal-mute');
 function beep(f = 660, d = .15, type = 'square', when = 0) {
+  if (muted) return;
   try {
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state === 'suspended') actx.resume();
@@ -38,8 +45,25 @@ const sfx = {
   pass(){ beep(520,.15,'triangle'); beep(440,.2,'triangle',.15); },
   miss(){ beep(180,.35,'sawtooth'); },
   end(){ [523,659,784,1046].forEach((f,i)=>beep(f,.18,'triangle',i*.12)); },
+  fire(){ [700,900,1200,1500].forEach((f,i)=>beep(f,.12,'sawtooth',i*.07)); },
+  joker(){ [880,660,1100].forEach((f,i)=>beep(f,.12,'square',i*.09)); },
+  tick(){ beep(1300,.05,'square'); },
 };
 const vibrate = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch {} };
+const SFX_FOR = { hit: 'hit', pass: 'pass', miss: 'miss', end: 'end', fire: 'fire', joker: 'joker', timeout: 'miss' };
+
+// الشاشة تضل شاعلة وقت اللعب
+let wake = null;
+async function keepAwake() { try { if (navigator.wakeLock && !document.hidden) wake = await navigator.wakeLock.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && keepAwake.on) keepAwake(); });
+
+// زر الصوت (بكل الصفحات)
+document.addEventListener('click', e => {
+  const b = e.target.closest('#mute'); if (!b) return;
+  muted = !muted; store.set('min-alawwal-mute', muted);
+  b.textContent = muted ? '🔇' : '🔊'; b.setAttribute('aria-label', muted ? 'شغّل الصوت' : 'طفّي الصوت');
+  if (!muted) beep(880, .08, 'triangle');
+});
 
 // ============ مؤثرات ============
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -58,16 +82,31 @@ function confetti(n = 140) {
     if (++t < 170) requestAnimationFrame(f); else c.remove();
   })();
 }
+// إيموجي بيطير على الشاشة
+function flyReact(e, i, name) {
+  if (!REACTS.includes(e)) return;
+  const el = document.createElement('div');
+  el.className = 'fly f' + (i === 0 || i === 1 ? i : 'r');
+  el.style.left = (8 + Math.random() * 74) + '%';
+  const em = document.createElement('span'); em.textContent = e;
+  const nm = document.createElement('small'); nm.textContent = name || '';
+  el.append(em, nm); document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+const reactBar = attr => `<div class="reacts" role="group" aria-label="ردود فعل">${REACTS.map(e => `<button ${attr}="${e}" aria-label="${e}">${e}</button>`).join('')}</div>`;
+
 // أرقام النقاط: بتنفخ لما تزيد
 const lastPts = {};
-function scoreBoard(players, score, turn, me) {
+function scoreBoard(G, me) {
   const card = i => {
-    const p = players[i];
+    const p = G.players[i];
     if (!p) return `<div class="sc empty"><span class="nm">بانتظار لاعب…</span></div>`;
-    const v = score[p.pid] || 0, old = lastPts[p.pid], up = old != null && v > old;
+    const v = G.score[p.pid] || 0, old = lastPts[p.pid], up = old != null && v > old;
     lastPts[p.pid] = v;
-    return `<div class="sc p${i} ${turn === p.pid ? 'turn' : ''}">
-      <div class="who"><div class="nm">${esc(p.name)}</div><div class="sub">${p.pid === me ? 'إنت' : (p.online === false ? 'مش متصل' : '')}</div></div>
+    const st = (G.streak || {})[p.pid] || 0, dbl = (G.dbl || {})[p.pid];
+    const badges = `${dbl ? '<span class="bdg x2">×2</span>' : ''}${st >= 2 ? `<span class="bdg fire">🔥${st}</span>` : ''}`;
+    return `<div class="sc p${i} ${G.turn === p.pid ? 'turn' : ''}">
+      <div class="who"><div class="nm">${esc(p.name)}</div><div class="sub">${p.pid === me ? 'إنت' : (p.online === false ? 'مش متصل' : '')}${badges}</div></div>
       <div class="pt ${up ? 'pop' : ''}">${v}${up ? `<span class="plus">+${v - old}</span>` : ''}</div></div>`;
   };
   return `<div class="scores">${card(0)}<div class="vs">VS</div>${card(1)}</div>`;
@@ -90,6 +129,56 @@ function countdown(on) {
   step(); cdTimer = setInterval(step, 100);
 }
 const cdHtml = () => `<div class="cdwrap"><div id="cd" class="countdown go">${cdNum()}</div><p>استعدوا…</p></div>`;
+
+// مؤقت الجواب (نفس الكود للحكم وللاعب)
+const T = { end: 0, total: 0, last: -1 };
+function setTimer(msLeft, total) {
+  if (msLeft == null) { T.end = 0; return; }
+  const end = Date.now() + msLeft;
+  if (Math.abs(end - T.end) > 400) { T.end = end; T.last = -1; }
+  T.total = total;
+}
+const timerHtml = paused => paused ? `<div class="timer paused"><b>⏸</b><span>الوقت واقف</span></div>`
+  : T.end ? `<div class="timer" id="timer"><div class="tbar"><i id="tbar"></i></div><b id="tsec"></b></div>` : '';
+setInterval(() => {
+  const s = document.getElementById('tsec'), bar = document.getElementById('tbar'), box = document.getElementById('timer');
+  if (!s || !T.end) return;
+  const ms = T.end - Date.now(), sec = Math.max(0, Math.ceil(ms / 1000));
+  s.textContent = sec > 0 ? sec : 'خلص الوقت!';
+  bar.style.width = Math.max(0, Math.min(100, ms / T.total * 100)) + '%';
+  box.classList.toggle('hurry', sec <= 3);
+  if (sec !== T.last) { T.last = sec; if (sec > 0 && sec <= 3) { sfx.tick(); vibrate(30); } }
+}, 120);
+
+// ============ سجل الأبطال ============
+const HALL = 'min-alawwal-hall';
+function hallSave(gid, players, score) {
+  if (!gid || players.length < 2) return;
+  const list = (store.get(HALL) || []).filter(g => g.gid !== gid);
+  const p = players.map(x => ({ n: x.name, s: score[x.pid] || 0 }));
+  const w = p[0].s === p[1].s ? null : (p[0].s > p[1].s ? p[0].n : p[1].n);
+  list.unshift({ gid, t: Date.now(), p, w });
+  store.set(HALL, list.slice(0, 200));
+}
+function hallTable() {
+  const list = store.get(HALL) || [], m = {};
+  for (const g of list) for (const x of g.p) {
+    const k = x.n.trim(); m[k] = m[k] || { n: k, w: 0, g: 0, pts: 0 };
+    m[k].g++; m[k].pts += x.s; if (g.w && g.w.trim() === k) m[k].w++;
+  }
+  return { list, rows: Object.values(m).sort((a, b) => b.w - a.w || b.pts - a.pts) };
+}
+function hallHtml() {
+  const { list, rows } = hallTable();
+  if (!list.length) return '';
+  const fmt = t => { const d = new Date(t); return d.getDate() + '/' + (d.getMonth() + 1); };
+  return `<div class="card hall stack">
+    <h2>ملك القعدات</h2>
+    <ol class="ranks">${rows.slice(0, 6).map((r, i) => `<li class="${i === 0 ? 'king' : ''}"><span class="pos">${i === 0 ? '👑' : i + 1}</span><span class="grow">${esc(r.n)}</span><span class="w">${r.w} فوز</span><span class="muted">${r.g} لعبة</span></li>`).join('')}</ol>
+    <details><summary>آخر الألعاب (${list.length})</summary><ul class="games">${list.slice(0, 15).map(g => `<li><span class="muted">${fmt(g.t)}</span> ${esc(g.p[0].n)} <b>${g.p[0].s}</b> — <b>${g.p[1].s}</b> ${esc(g.p[1].n)}</li>`).join('')}</ul></details>
+    <button id="hallClear" class="link-btn">امسح السجل</button>
+  </div>`;
+}
 
 // ============ الاتصال ============
 // الحكم هو "السيرفر": كل الأجهزة بتتصل فيه مباشرة (WebRTC عبر PeerJS)
@@ -169,13 +258,25 @@ function clientNet(code, pid, onMsg, onStatus, hello) {
 }
 
 const netLabel = s => ({ ok: ['ok', 'متصل'], wait: ['wait', 'عم يتصل…'], nohost: ['err', 'الحكم مش متصل'], err: ['err', 'مشكلة بالاتصال'] }[s] || ['wait', 'عم يتصل…']);
-const topBar = (status, extra = '') => { const [c, t] = netLabel(status); return `<div class="top"><div class="logo"><span class="mini-buzz">١</span>مين الأول؟</div><div class="row">${extra}<span class="net ${c}">${t}</span></div></div>`; };
+const topBar = (status, extra = '') => {
+  const [c, t] = status ? netLabel(status) : [];
+  return `<div class="top"><div class="logo"><span class="mini-buzz">١</span>مين الأول؟</div><div class="row">${extra}
+    <button id="mute" class="iconbtn" aria-label="${muted ? 'شغّل الصوت' : 'طفّي الصوت'}">${muted ? '🔇' : '🔊'}</button>
+    ${status ? `<span class="net ${c}">${t}</span>` : ''}</div></div>`;
+};
 const joinUrl = code => location.origin + location.pathname + '?room=' + code + (LOCAL ? '&local=1' : '');
+// نقاط الجواب مع السؤال الذهبي
+const ptsOf = (p, golden) => golden ? p * 2 : p;
+const qcard = (cat, q, qi, total, golden, extra = '') => `<div class="qcard ${golden ? 'golden' : ''}">
+  <div class="qhead"><span class="catb">${golden ? '⭐ السؤال الذهبي' : esc(cat)}</span><span>سؤال ${qi + 1} من ${total}${extra}</span></div>
+  <div class="prog"><i style="width:${(qi + 1) / total * 100}%"></i></div>
+  ${golden ? '<div class="gnote">النقاط مضاعفة بهالسؤال!</div>' : ''}
+  <div class="qtext">${esc(q)}</div></div>`;
 
 // ============ الصفحة الرئيسية ============
 function home() {
   const saved = store.get('min-alawwal-host');
-  app.innerHTML = `
+  app.innerHTML = `${topBar(null)}
     <section class="hero">
       <div class="hero-buzz" aria-hidden="true"><span>١</span></div>
       <h1>مين الأول؟</h1>
@@ -196,6 +297,7 @@ function home() {
         <form id="joinForm" class="row"><input id="codeIn" type="text" maxlength="6" placeholder="مثلاً K7QX" autocomplete="off" class="codein"><button>ادخل</button></form>
       </div>
     </div>
+    <div id="hallBox">${hallHtml()}</div>
     <div id="install" class="card install stack">
       <h2>نزّل اللعبة على تلفونك</h2>
       <p>بتصير إلها أيقونة على الشاشة الرئيسية وبتفتح زي التطبيق.</p>
@@ -205,10 +307,12 @@ function home() {
       <h2>طريقة اللعب</h2>
       <ol class="rules">
         <li>كل سؤال إله قائمة مرتبة (مثلاً أكبر 10 دول مساحة). القائمة بتبين بس عند الحكم.</li>
-        <li>بعد ما الحكم يقرأ السؤال ويفتح الكبسة، اللي بيكبس أسرع بياخد الدور.</li>
-        <li>صاحب الدور بيحكي جواب بصوت عالي، والحكم بيكبس عليه من القائمة أو بيكبس "غلط".</li>
+        <li>بعد العد التنازلي بتفتح الكبسة، واللي بيكبس أسرع بياخد الدور.</li>
+        <li>صاحب الدور بيحكي جواب بصوت عالي قبل ما يخلص الوقت، والحكم بيكبس عليه من القائمة أو بيكبس "غلط".</li>
         <li>إذا جوابك هو <b>الأعلى بالترتيب من اللي لسا ما انحكوا</b> بتكمل. إذا صح بس مش الأعلى، بتاخد نقاطه والدور بيروح للتاني.</li>
-        <li>النقاط حسب الترتيب: الأول بياخد أكثر نقاط والأخير نقطة وحدة.</li>
+        <li>النقاط حسب الترتيب، و<b>${STREAK} أجوبة "أعلى" ورا بعض</b> = ${STREAK_BONUS} نقاط بونص 🔥</li>
+        <li>كل لاعب معه 3 جوكرات مرة وحدة: <b>دبل</b> (نقاط جوابك الجاي ×2)، <b>مرّر</b> (بتمرر الدور بدون ما تخسر)، و<b>تلميح</b> (أول حرف من الجواب الأعلى).</li>
+        <li>آخر سؤال هو <b>السؤال الذهبي</b>: نقاطه مضاعفة!</li>
         <li>السؤال بيخلص لما تنحكى كل الأجوبة، أو لما التنين يغلطوا ورا بعض.</li>
       </ol>
     </div>`;
@@ -221,6 +325,11 @@ function home() {
     const c = document.getElementById('codeIn').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (c) location.href = joinUrl(c);
   };
+  app.onclick = e => {
+    const b = e.target.closest('#hallClear'); if (!b) return;
+    if (b.dataset.sure) { store.del(HALL); document.getElementById('hallBox').innerHTML = ''; }
+    else { b.dataset.sure = 1; b.textContent = 'متأكد؟ اكبس كمان مرة'; }
+  };
 }
 
 // ============ الحكم ============
@@ -229,9 +338,13 @@ function startHost(resume) {
     code: rid(4), phase: 'lobby', players: [], score: {}, cats: CATS.slice(), count: 10,
     qList: [], qi: 0, turn: null, revealed: {}, misses: 0, end: null, msg: '', ev: null, used: [],
   };
+  // إعدادات وحالات جديدة (عشان الألعاب المحفوظة من النسخة القديمة)
+  S.set = S.set || { timer: 15, jokers: true, golden: true };
+  S.jok = S.jok || {}; S.dbl = S.dbl || {}; S.streak = S.streak || {}; S.hint = S.hint || null;
   if (S.phase === 'count') S.phase = 'ready';
-  let status = 'wait', cdT = null;
-  const hist = [];
+  let status = 'wait', cdT = null, tT = null;
+  const hist = [], lastReact = {};
+  keepAwake.on = true; keepAwake();
   history.replaceState(null, '', location.pathname + '?host=' + S.code + (LOCAL ? '&local=1' : ''));
   const net = hostNet(S.code, onMsg, st => { status = st; render(); });
 
@@ -240,19 +353,38 @@ function startHost(resume) {
   const other = pid => (S.players.find(p => p.pid !== pid) || {}).pid || null;
   const nm = pid => (P(pid) || {}).name || '؟';
   const Q = () => BANK[S.qList[S.qi]];
+  const golden = () => S.set.golden && S.qList.length > 1 && S.qi === S.qList.length - 1;
+  const topIdx = () => { const q = Q(); let best = -1; q.a.forEach((x, j) => { if (S.revealed[j] == null && (best < 0 || x.r < q.a[best].r)) best = j; }); return best; };
+
+  // الدور والمؤقت
+  function setTurn(pid) {
+    S.turn = pid; S.paused = false;
+    S.deadline = pid && S.set.timer ? Date.now() + S.set.timer * 1000 : null;
+  }
+  function armTimer() {
+    clearTimeout(tT);
+    if (S.phase !== 'answer' || !S.deadline) return;
+    const turn = S.turn, dl = S.deadline;
+    tT = setTimeout(() => { if (S.phase === 'answer' && S.turn === turn && S.deadline === dl) A.wrong('timeout'); }, Math.max(0, dl - Date.now()) + GRACE);
+  }
 
   function pub() {
-    const q = ['ready', 'count', 'buzz', 'answer', 'reveal'].includes(S.phase) ? Q() : null;
+    const q = ['ready', 'count', 'buzz', 'answer', 'reveal'].includes(S.phase) ? Q() : null, g = q && golden();
     return {
       code: S.code, phase: S.phase, qi: S.qi, total: S.qList.length, turn: S.turn, misses: S.misses, end: S.end, msg: S.msg, ev: S.ev,
       players: S.players.map(p => ({ pid: p.pid, name: p.name, online: p.online })), score: S.score,
-      q: q && { cat: q.cat, q: q.q, slots: q.a.map((x, i) => (S.revealed[i] != null || S.phase === 'reveal') ? { t: x.t, r: x.r, p: x.p, by: S.revealed[i] ?? null } : { r: x.r, p: x.p }) },
+      set: S.set, jok: S.jok, dbl: S.dbl, streak: S.streak, golden: g, paused: !!S.paused,
+      tl: S.phase === 'answer' && S.deadline ? S.deadline - Date.now() : null,
+      q: q && { cat: q.cat, q: q.q, slots: q.a.map((x, i) => (S.revealed[i] != null || S.phase === 'reveal')
+        ? { t: x.t, r: x.r, p: ptsOf(x.p, g), by: S.revealed[i] ?? null }
+        : { r: x.r, p: ptsOf(x.p, g), h: S.hint && S.hint.i === i ? S.hint.l : undefined }) },
     };
   }
   function commit(ev) {
     if (ev) S.ev = { k: ev, n: Date.now() };
     store.set('min-alawwal-host', S);
     net.broadcast({ t: 'state', s: pub() });
+    armTimer();
     render();
   }
   function act(fn, ev) {
@@ -262,6 +394,8 @@ function startHost(resume) {
   function undo() {
     if (!hist.length) return;
     const keep = S.players; S = JSON.parse(hist.pop()); S.players = keep;
+    if (S.phase === 'answer') setTurn(S.turn);
+    if (S.phase === 'count') S.phase = 'ready';
     S.msg = 'الحكم رجّع آخر خطوة'; commit('undo');
   }
 
@@ -280,7 +414,14 @@ function startHost(resume) {
     } else if (m.t === 'leave') {
       if (p) { p.online = false; commit(); }
     } else if (m.t === 'buzz') {
-      if (S.phase === 'buzz' && p) { act(() => { S.turn = pid; S.phase = 'answer'; S.misses = 0; S.msg = `${p.name} كبس الأول!`; }, 'buzz'); sfx.buzz(); }
+      if (S.phase === 'buzz' && p) { act(() => { setTurn(pid); S.phase = 'answer'; S.misses = 0; S.msg = `${p.name} كبس الأول!`; }, 'buzz'); sfx.buzz(); }
+    } else if (m.t === 'joker') {
+      if (p && S.turn === pid) A.joker(m.k);
+    } else if (m.t === 'react') {
+      if (!REACTS.includes(m.e)) return;
+      const now = Date.now(); if (now - (lastReact[pid] || 0) < 700) return; lastReact[pid] = now;
+      const i = idx(pid), name = p ? p.name : '';
+      net.broadcast({ t: 'react', e: m.e, i, name }); flyReact(m.e, i, name);
     }
   }
 
@@ -288,6 +429,8 @@ function startHost(resume) {
   const A = {
     cat(c){ S.cats = S.cats.includes(c) ? S.cats.filter(x => x !== c) : [...S.cats, c]; commit(); },
     count(n){ S.count = n; commit(); },
+    timer(n){ S.set.timer = n; commit(); },
+    tog(k){ if (k === 'jokers' || k === 'golden') { S.set[k] = !S.set[k]; commit(); } },
     remove(pid){ S.players = S.players.filter(p => p.pid !== pid); delete S.score[pid]; net.send(pid, { t: 'kicked' }); commit(); },
     start(){
       const pool = shuffle(BANK.filter(q => S.cats.includes(q.cat)));
@@ -295,85 +438,131 @@ function startHost(resume) {
       const pick = (fresh.length >= S.count ? fresh : [...fresh, ...pool.filter(q => S.used.includes(q.id))]).slice(0, S.count);
       if (!pick.length) return;
       act(() => {
+        S.gid = rid(10);
         S.qList = pick.map(q => q.id); S.used = [...new Set([...S.used, ...S.qList])];
-        S.qi = 0; S.phase = 'ready'; S.revealed = {}; S.turn = null; S.misses = 0; S.end = null; S.msg = '';
-        S.players.forEach(p => S.score[p.pid] = 0);
+        S.qi = 0; S.phase = 'ready'; S.revealed = {}; setTurn(null); S.misses = 0; S.end = null; S.msg = ''; S.hint = null;
+        S.dbl = {}; S.streak = {}; S.jok = {};
+        S.players.forEach(p => { S.score[p.pid] = 0; S.jok[p.pid] = S.set.jokers ? { dbl: 1, pass: 1, hint: 1 } : {}; });
       }, 'start');
     },
     open(){
       act(() => { S.phase = 'count'; S.msg = ''; }, 'count');
       clearTimeout(cdT); cdT = setTimeout(() => { if (S.phase === 'count') { S.phase = 'buzz'; commit('open'); beep(990, .25, 'square'); } }, 3000);
     },
-    give(pid){ act(() => { S.phase = 'answer'; S.turn = pid; S.misses = 0; S.msg = `الحكم أعطى الدور لـ ${nm(pid)}`; }, 'buzz'); },
+    give(pid){ act(() => { S.phase = 'answer'; setTurn(pid); S.misses = 0; S.msg = `الحكم أعطى الدور لـ ${nm(pid)}`; }, 'buzz'); },
     swap(){
       const inGame = new Set(S.qList);
       const alt = shuffle(BANK.filter(q => S.cats.includes(q.cat) && !inGame.has(q.id)));
       if (!alt.length) return;
-      act(() => { S.qList[S.qi] = alt[0].id; S.used = [...new Set([...S.used, alt[0].id])]; S.msg = 'تبدّل السؤال'; }, 'swap');
+      act(() => { S.qList[S.qi] = alt[0].id; S.used = [...new Set([...S.used, alt[0].id])]; S.msg = 'تبدّل السؤال'; S.hint = null; }, 'swap');
     },
     pick(i){
       const q = Q(); if (!S.turn || S.revealed[i] != null) return;
       const top = Math.min(...q.a.filter((x, j) => S.revealed[j] == null).map(x => x.r));
       const a = q.a[i], who = S.turn, isTop = a.r === top;
+      const allDone = q.a.every((x, j) => j === i || S.revealed[j] != null);
+      const willFire = isTop && ((S.streak[who] || 0) + 1) % STREAK === 0;
+      const ev = allDone ? 'end' : willFire ? 'fire' : isTop ? 'hit' : 'pass';
       act(() => {
-        S.revealed[i] = who; S.score[who] = (S.score[who] || 0) + a.p; S.misses = 0;
+        const mult = (S.dbl[who] ? 2 : 1) * (golden() ? 2 : 1), pts = a.p * mult;
+        S.revealed[i] = who; S.score[who] = (S.score[who] || 0) + pts; S.misses = 0;
+        if (S.hint && S.hint.i === i) S.hint = null;
+        const xs = S.dbl[who] ? ' بالدبل' : ''; S.dbl[who] = false;
+        let bonus = '';
+        if (isTop) {
+          S.streak[who] = (S.streak[who] || 0) + 1;
+          if (S.streak[who] % STREAK === 0) { S.score[who] += STREAK_BONUS; bonus = ` 🔥 نار! ${S.streak[who]} ورا بعض (+${STREAK_BONUS})`; }
+        } else S.streak[who] = 0;
         if (q.a.every((x, j) => S.revealed[j] != null)) {
-          S.phase = 'reveal'; S.end = 'all'; S.turn = null; S.msg = `"${a.t}" صح (+${a.p}) — وانحكت كل الأجوبة!`;
+          S.phase = 'reveal'; S.end = 'all'; setTurn(null); S.hint = null; S.msg = `"${a.t}" صح (+${pts}${xs}) — وانحكت كل الأجوبة!${bonus}`;
         } else if (isTop) {
-          S.msg = `"${a.t}" صح وهو الأعلى (+${a.p}) — ${nm(who)} بيكمل`;
+          setTurn(who); S.msg = `"${a.t}" صح وهو الأعلى (+${pts}${xs}) — ${nm(who)} بيكمل${bonus}`;
         } else {
-          S.turn = other(who); S.msg = `"${a.t}" صح (+${a.p}) بس في جواب أعلى منه — الدور لـ ${nm(S.turn)}`;
+          setTurn(other(who)); S.msg = `"${a.t}" صح (+${pts}${xs}) بس في جواب أعلى منه — الدور لـ ${nm(S.turn)}`;
         }
-      }, S.phase === 'answer' && !isTop ? 'pass' : 'hit');
-      if (S.phase === 'reveal') { sfx.end(); confetti(90); } else if (isTop) { sfx.hit(); confetti(40); } else sfx.pass();
+      }, ev);
+      sfx[ev]();
+      if (ev === 'end') confetti(90); else if (ev === 'fire') confetti(120); else if (isTop) confetti(40);
     },
-    wrong(){
+    wrong(why){
       if (!S.turn) return;
-      const who = S.turn;
+      const who = S.turn, late = why === 'timeout';
       act(() => {
-        S.misses++;
-        if (S.misses >= 2) { S.phase = 'reveal'; S.end = 'nobody'; S.turn = null; S.msg = `${nm(who)} كمان ما عرف — خلص السؤال`; }
-        else { S.turn = other(who); S.msg = `${nm(who)} ما عرف — الدور لـ ${nm(S.turn)}`; }
-      }, 'miss');
+        S.misses++; S.dbl[who] = false; S.streak[who] = 0;
+        const what = late ? `خلص الوقت على ${nm(who)}` : `${nm(who)} ما عرف`;
+        if (S.misses >= 2) { S.phase = 'reveal'; S.end = 'nobody'; setTurn(null); S.hint = null; S.msg = `${what} كمان — خلص السؤال`; }
+        else { setTurn(other(who)); S.msg = `${what} — الدور لـ ${nm(S.turn)}`; }
+      }, late ? 'timeout' : 'miss');
       sfx.miss();
     },
-    endq(){ act(() => { S.phase = 'reveal'; S.end = 'ref'; S.turn = null; S.msg = 'الحكم أنهى السؤال'; }, 'end'); },
+    joker(k){
+      const who = S.turn; if (!who || S.phase !== 'answer' || !JOKERS[k]) return;
+      const left = S.jok[who] || {}; if (!left[k]) return;
+      if (k === 'dbl' && S.dbl[who]) return;
+      const ti = topIdx(); if (k === 'hint' && ti < 0) return;
+      act(() => {
+        S.jok[who] = { ...left, [k]: 0 };
+        if (k === 'dbl') { S.dbl[who] = true; S.msg = `${nm(who)} لعب جوكر الدبل! جوابه الجاي نقاطه ×2`; }
+        if (k === 'pass') { const o = other(who); setTurn(o); S.msg = `${nm(who)} لعب جوكر "مرّر" — الدور لـ ${nm(o)}`; }
+        if (k === 'hint') { S.hint = { i: ti, l: firstLetter(Q().a[ti].t) }; S.msg = `تلميح لـ ${nm(who)}: الجواب الأعلى بيبلش بحرف "${S.hint.l}"`; }
+      }, 'joker');
+      sfx.joker();
+    },
+    pause(){
+      if (S.phase !== 'answer' || !S.set.timer) return;
+      if (S.paused) { setTurn(S.turn); S.msg = 'رجع الوقت يمشي'; }
+      else { S.paused = true; S.deadline = null; S.msg = 'الحكم وقّف الوقت'; }
+      commit();
+    },
+    endq(){ act(() => { S.phase = 'reveal'; S.end = 'ref'; setTurn(null); S.hint = null; S.msg = 'الحكم أنهى السؤال'; }, 'end'); },
     next(){
       act(() => {
-        S.qi++; S.revealed = {}; S.turn = null; S.misses = 0; S.end = null; S.msg = '';
+        S.qi++; S.revealed = {}; setTurn(null); S.misses = 0; S.end = null; S.msg = ''; S.hint = null;
         S.phase = S.qi >= S.qList.length ? 'over' : 'ready';
+        if (S.phase === 'ready' && golden()) S.msg = '⭐ هاد السؤال الذهبي — نقاطه مضاعفة!';
       }, S.qi + 1 >= S.qList.length ? 'over' : 'next');
-      if (S.phase === 'over') { sfx.end(); confetti(220); }
+      if (S.phase === 'over') { hallSave(S.gid, S.players, S.score); sfx.end(); confetti(220); }
     },
-    again(){ act(() => { S.phase = 'lobby'; S.qList = []; S.qi = 0; S.msg = ''; S.players.forEach(p => S.score[p.pid] = 0); }, 'lobby'); },
+    again(){ act(() => { S.phase = 'lobby'; S.qList = []; S.qi = 0; S.msg = ''; S.players.forEach(p => S.score[p.pid] = 0); S.dbl = {}; S.streak = {}; S.jok = {}; }, 'lobby'); },
     undo,
-    copy(){ const u = joinUrl(S.code); try { navigator.clipboard.writeText(u).then(() => { flash('انتسخ اللينك'); }, () => flash('انسخه يدوياً')); } catch { flash('انسخه يدوياً'); } },
+    react(e){ if (!REACTS.includes(e)) return; net.broadcast({ t: 'react', e, i: -1, name: 'الحكم' }); flyReact(e, -1, 'الحكم'); },
+    copy(){ const u = joinUrl(S.code); try { navigator.clipboard.writeText(u).then(() => flash('انتسخ اللينك'), () => flash('انسخه يدوياً')); } catch { flash('انسخه يدوياً'); } },
     share(){ const u = joinUrl(S.code); if (navigator.share) navigator.share({ title: 'مين الأول؟', text: 'ادخل على اللعبة', url: u }).catch(() => {}); else A.copy(); },
     quit(){ store.del('min-alawwal-host'); location.href = location.pathname + (LOCAL ? '?local=1' : ''); },
   };
   let flashT; function flash(t){ const el = document.getElementById('flash'); if (el) { el.textContent = t; clearTimeout(flashT); flashT = setTimeout(() => el.textContent = '', 2000); } }
 
+  const NUM = ['count', 'pick', 'timer'];
   app.onclick = e => {
     const b = e.target.closest('[data-a]'); if (!b || b.disabled) return;
-    const fn = A[b.dataset.a]; if (fn) fn(b.dataset.v != null ? (b.dataset.a === 'count' || b.dataset.a === 'pick' ? +b.dataset.v : b.dataset.v) : undefined);
+    const k = b.dataset.a, fn = A[k];
+    if (fn) fn(b.dataset.v != null ? (NUM.includes(k) ? +b.dataset.v : b.dataset.v) : undefined);
   };
 
-  const scores = () => scoreBoard(S.players, S.score, S.turn, null);
+  const scores = () => scoreBoard(S, null);
+  const jokerRow = (pid, attr) => {
+    if (!S.set.jokers || !pid) return '';
+    const left = S.jok[pid] || {};
+    return `<div class="jokers">${Object.entries(JOKERS).map(([k, label]) =>
+      `<button class="jk ${k}" ${attr}="${k}" ${left[k] && !(k === 'dbl' && S.dbl[pid]) ? '' : 'disabled'}>${label}</button>`).join('')}</div>`;
+  };
 
   function render() {
     const bar = topBar(status);
     countdown(S.phase === 'count');
     if (S.phase === 'lobby') return renderLobby(bar);
     if (S.phase === 'over') return renderOver(bar);
-    const q = Q(), ready = S.players.length === 2;
+    const q = Q(), ready = S.players.length === 2, g = golden();
+    setTimer(S.phase === 'answer' && S.deadline ? S.deadline - Date.now() : null, S.set.timer * 1000);
     const top = Math.min(...q.a.filter((x, j) => S.revealed[j] == null).map(x => x.r));
     const canPick = S.phase === 'answer';
     const rows = q.a.map((x, i) => {
       const by = S.revealed[i], bi = by != null ? idx(by) : -1;
       const cls = by != null ? `by${bi}` : (S.phase === 'reveal' ? 'miss' : (canPick && x.r === top ? 'top' : ''));
       const fl = by != null || S.phase === 'reveal' ? flipCls(S.qi + ':' + i) : '';
+      const hint = S.hint && S.hint.i === i && by == null ? '<span class="tag hintt">تلميح</span>' : '';
       return `<li style="--d:${i}"><button class="ans ${cls} ${fl}" data-a="pick" data-v="${i}" ${!canPick || by != null ? 'disabled' : ''}>
-        <span class="rk">${x.r}</span><span class="tx">${esc(x.t)}${by == null && canPick && x.r === top ? '<span class="tag">الأعلى</span>' : ''}${by != null ? ` <small>— ${esc(nm(by))}</small>` : ''}</span><span class="pts">${x.p} نقطة</span></button></li>`;
+        <span class="rk">${x.r}</span><span class="tx">${esc(x.t)}${by == null && canPick && x.r === top ? '<span class="tag">الأعلى</span>' : ''}${hint}${by != null ? ` <small>— ${esc(nm(by))}</small>` : ''}</span><span class="pts">${ptsOf(x.p, g)} نقطة</span></button></li>`;
     }).join('');
     let ctrl = '', banner = '';
     if (S.phase === 'ready') {
@@ -383,26 +572,29 @@ function startHost(resume) {
       banner = cdHtml();
     } else if (S.phase === 'buzz') {
       banner = `<div class="msg live">الكبسة مفتوحة… مين الأسرع؟</div>`;
-      ctrl = S.players.map((p, i) => `<button class="ghost" data-a="give" data-v="${esc(p.pid)}">أعطِ الدور لـ ${esc(p.name)}</button>`).join('') + `<button class="ghost" data-a="endq">ولا حدا كبس — أنهِ السؤال</button>`;
+      ctrl = S.players.map(p => `<button class="ghost" data-a="give" data-v="${esc(p.pid)}">أعطِ الدور لـ ${esc(p.name)}</button>`).join('') + `<button class="ghost" data-a="endq">ولا حدا كبس — أنهِ السؤال</button>`;
     } else if (S.phase === 'answer') {
       const ti = idx(S.turn);
-      banner = `<div class="turnbar p${ti}"><small>الدور لـ</small>${esc(nm(S.turn))}</div>`;
-      ctrl = `<button class="bad" data-a="wrong">غلط / ما بعرف ✗</button><button class="ghost" data-a="endq">أنهِ السؤال</button>`;
+      banner = `<div class="turnbar p${ti}"><small>الدور لـ</small>${esc(nm(S.turn))}${S.dbl[S.turn] ? ' <span class="bdg x2">×2</span>' : ''}</div>
+        ${S.set.timer ? timerHtml(S.paused) : ''}
+        ${S.set.jokers ? `<p class="muted center">جوكرات ${esc(nm(S.turn))} (اللاعب بيلعبها من تلفونه، أو إنت عنه):</p>${jokerRow(S.turn, 'data-a="joker" data-v')}` : ''}`;
+      ctrl = `<button class="bad" data-a="wrong">غلط / ما بعرف ✗</button>${S.set.timer ? `<button class="ghost" data-a="pause">${S.paused ? '▶ كمّل الوقت' : '⏸ وقّف الوقت'}</button>` : ''}<button class="ghost" data-a="endq">أنهِ السؤال</button>`;
     } else if (S.phase === 'reveal') {
       ctrl = `<button class="hot" data-a="next">${S.qi + 1 >= S.qList.length ? 'شوف النتيجة النهائية' : 'السؤال الجاي ←'}</button>`;
     }
     app.innerHTML = `${bar}${scores()}
-      <div class="qcard"><div class="qhead"><span class="catb">${esc(q.cat)}</span><span>سؤال ${S.qi + 1} من ${S.qList.length} · غرفة ${esc(S.code)}</span></div>
-      <div class="prog"><i style="width:${(S.qi + 1) / S.qList.length * 100}%"></i></div>
-      <div class="qtext">${esc(q.q)}</div></div>
+      ${qcard(q.cat, q.q, S.qi, S.qList.length, g, ` · غرفة ${esc(S.code)}`)}
       ${S.msg ? `<div class="msg">${esc(S.msg)}</div>` : ''}${banner}
       ${canPick ? '<p class="muted">اكبس على الجواب اللي انحكى:</p>' : ''}
       <ol class="board">${rows}</ol>
       <div class="controls">${ctrl}<button class="ghost" data-a="undo" ${hist.length ? '' : 'disabled'}>↶ تراجع</button></div>
-      ${ready ? '' : '<p class="err">في لاعب ناقص — الكبسة ما بتفتح إلا بوجود لاعبين.</p>'}`;
+      ${ready ? '' : '<p class="err">في لاعب ناقص — الكبسة ما بتفتح إلا بوجود لاعبين.</p>'}
+      ${reactBar('data-a="react" data-v')}`;
+    document.body.classList.add('has-reacts');
   }
 
   function renderLobby(bar) {
+    document.body.classList.remove('has-reacts');
     const u = joinUrl(S.code);
     let qrImg = '';
     try { const qr = qrcode(0, 'M'); qr.addData(u); qr.make(); qrImg = `<img alt="باركود الدخول" src="${qr.createDataURL(8, 2)}">`; } catch {}
@@ -428,6 +620,13 @@ function startHost(resume) {
           <div class="cats">${CATS.map(c => `<button class="chip ${S.cats.includes(c) ? 'on' : ''}" data-a="cat" data-v="${esc(c)}" aria-pressed="${S.cats.includes(c)}">${esc(c)} <small>(${counts[c]})</small></button>`).join('')}</div>
           <h2>عدد الأسئلة</h2>
           <div class="count">${[5, 10, 15, 20].map(n => `<button class="chip ${S.count === n ? 'on' : ''}" data-a="count" data-v="${n}">${n}</button>`).join('')}</div>
+          <h2>وقت الجواب</h2>
+          <div class="count">${[[0, 'بدون'], [10, '10 ثواني'], [15, '15'], [20, '20']].map(([n, l]) => `<button class="chip ${S.set.timer === n ? 'on' : ''}" data-a="timer" data-v="${n}">${l}</button>`).join('')}</div>
+          <h2>إضافات</h2>
+          <div class="count">
+            <button class="chip ${S.set.jokers ? 'on' : ''}" data-a="tog" data-v="jokers" aria-pressed="${S.set.jokers}">الجوكرات</button>
+            <button class="chip ${S.set.golden ? 'on' : ''}" data-a="tog" data-v="golden" aria-pressed="${S.set.golden}">⭐ السؤال الذهبي</button>
+          </div>
           <p class="muted">متوفر ${avail} سؤال بالفئات اللي اخترتها${avail < S.count ? ` — رح تلعبوا ${avail} بس` : ''}.</p>
           <button class="wide hot" data-a="start" ${S.players.length === 2 && avail ? '' : 'disabled'}>يلا نبلش!</button>
           ${S.players.length < 2 ? '<p class="muted">لازم يدخل لاعبين عشان تبلش.</p>' : ''}
@@ -439,8 +638,12 @@ function startHost(resume) {
   function renderOver(bar) {
     const [a, b] = S.players, sa = S.score[a?.pid] || 0, sb = S.score[b?.pid] || 0;
     const title = sa === sb ? 'تعادل!' : esc((sa > sb ? a : b).name);
+    const king = hallTable().rows[0];
     app.innerHTML = `${bar}<div class="winner"><div class="trophy" aria-hidden="true"></div><p>${sa === sb ? 'ما حدا ربح' : 'الفايز'}</p><div class="big">${title}</div></div>${scores()}
-      <div class="controls"><button class="hot" data-a="again">لعبة جديدة بنفس اللاعبين</button><button class="ghost" data-a="undo" ${hist.length ? '' : 'disabled'}>↶ تراجع</button><button class="ghost" data-a="quit">سكّر الغرفة</button></div>`;
+      ${king && king.w ? `<p class="center kingline">👑 ملك القعدات لهلأ: <b>${esc(king.n)}</b> (${king.w} فوز)</p>` : ''}
+      <div class="controls"><button class="hot" data-a="again">لعبة جديدة بنفس اللاعبين</button><button class="ghost" data-a="undo" ${hist.length ? '' : 'disabled'}>↶ تراجع</button><button class="ghost" data-a="quit">سكّر الغرفة</button></div>
+      ${reactBar('data-a="react" data-v')}`;
+    document.body.classList.add('has-reacts');
   }
 
   commit();
@@ -451,7 +654,8 @@ function startPlayer(code) {
   let pid = (LOCAL && params.get('pid')) || store.get('min-alawwal-pid');
   if (!pid) { pid = rid(12); store.set('min-alawwal-pid', pid); }
   let name = (LOCAL && params.get('pid')) ? '' : (store.get('min-alawwal-name-' + code) || '');
-  let S = null, status = 'wait', full = false, kicked = false, lastEv = 0, pressed = false, lastJoin = 0;
+  let S = null, status = 'wait', full = false, kicked = false, lastEv = 0, pressed = false, lastJoin = 0, lastReact = 0;
+  keepAwake.on = true; keepAwake();
   const net = clientNet(code, pid, onMsg, st => { status = st; render(); }, () => ({ t: name ? 'join' : 'hello', name }));
 
   const me = () => S && S.players.find(p => p.pid === pid);
@@ -462,26 +666,29 @@ function startPlayer(code) {
     if (!m || typeof m !== 'object') return;
     if (m.t === 'full') { full = true; render(); return; }
     if (m.t === 'kicked') { kicked = true; store.del('min-alawwal-name-' + code); name = ''; render(); return; }
+    if (m.t === 'react') { flyReact(m.e, m.i, String(m.name || '').slice(0, 20)); return; }
     if (m.t !== 'state') return;
     const prev = S; S = m.s; full = full && !me();
     if (S.phase !== 'buzz') pressed = false;
+    setTimer(S.tl, (S.set && S.set.timer || 15) * 1000);
     if (S.ev && S.ev.n !== lastEv) {
       if (lastEv) {
         const k = S.ev.k, mine = S.turn === pid;
         if (k === 'buzz') { mine ? (sfx.buzz(), vibrate(200)) : sfx.pass(); }
         else if (k === 'open') { beep(990, .25, 'square'); vibrate(120); }
-        else if (k === 'hit') { sfx.hit(); if (S.phase === 'reveal') confetti(90); else if (prev && prev.turn === S.turn) confetti(40); }
-        else if (k === 'pass') { sfx.pass(); if (mine) vibrate([80, 60, 80]); }
-        else if (k === 'miss') { sfx.miss(); if (mine) vibrate([80, 60, 80]); }
-        else if (k === 'end') sfx.end();
         else if (k === 'over') { sfx.end(); const w = winnerOf(); if (!w || w === pid) confetti(220); }
+        else if (SFX_FOR[k]) sfx[SFX_FOR[k]]();
+        if (k === 'hit' && prev && prev.turn === S.turn) confetti(40);
+        if (k === 'fire') confetti(120);
+        if (k === 'end' && S.end === 'all') confetti(90);
+        if ((k === 'pass' || k === 'miss' || k === 'timeout' || k === 'joker') && mine) vibrate([80, 60, 80]);
       }
       lastEv = S.ev.n;
     }
     render();
   }
 
-  const scores = () => scoreBoard(S.players, S.score, S.turn, pid);
+  const scores = () => scoreBoard(S, pid);
   const winnerOf = () => { const [a, b] = S.players; if (!a || !b) return null; const sa = S.score[a.pid] || 0, sb = S.score[b.pid] || 0; return sa === sb ? null : (sa > sb ? a.pid : b.pid); };
 
   app.onsubmit = e => {
@@ -497,12 +704,18 @@ function startPlayer(code) {
     e.preventDefault(); pressed = true; vibrate(40); net.send({ t: 'buzz' }); render();
   };
   app.onclick = e => {
-    if (e.target.closest('#rename')) { name = ''; store.del('min-alawwal-name-' + code); render(); }
+    if (e.target.closest('#rename')) { name = ''; store.del('min-alawwal-name-' + code); render(); return; }
+    const j = e.target.closest('[data-j]');
+    if (j && !j.disabled) { j.disabled = true; net.send({ t: 'joker', k: j.dataset.j }); return; }
+    const r = e.target.closest('[data-r]');
+    if (r) { const now = Date.now(); if (now - lastReact > 700) { lastReact = now; net.send({ t: 'react', e: r.dataset.r }); } }
   };
 
   function render() {
     const bar = topBar(status);
     countdown(!!S && S.phase === 'count');
+    const inGame = S && me() && S.phase !== 'lobby';
+    document.body.classList.toggle('has-reacts', !!(S && me()));
     if (kicked) { app.innerHTML = `${bar}<div class="card"><h2>الحكم شالك من اللعبة</h2><p>بتقدر تدخل من جديد بكتابة اسمك.</p></div>${nameForm()}`; return; }
     if (!name) { app.innerHTML = `${bar}${nameForm()}`; return; }
     if (!S) { app.innerHTML = `${bar}<div class="card"><h2>أهلاً ${esc(name)}</h2><p>عم نتصل بالحكم (غرفة ${esc(code)})… تأكد إن صفحة الحكم مفتوحة.</p></div>`; return; }
@@ -512,15 +725,16 @@ function startPlayer(code) {
       if (!full && Date.now() - lastJoin > 3000) { lastJoin = Date.now(); net.send({ t: 'join', name }); }
       return;
     }
+    const rb = reactBar('data-r');
     if (S.phase === 'lobby') {
-      app.innerHTML = `${bar}<div class="card stack center"><div class="hero-buzz small" aria-hidden="true"><span>١</span></div><h2>إنت جوا يا ${esc(m.name)}!</h2><p>استنى الحكم يختار الفئات ويبلش.</p><button id="rename" class="ghost">غيّر اسمي</button></div><div class="gap">${scores()}</div>`;
+      app.innerHTML = `${bar}<div class="card stack center"><div class="hero-buzz small" aria-hidden="true"><span>١</span></div><h2>إنت جوا يا ${esc(m.name)}!</h2><p>استنى الحكم يختار الفئات ويبلش. وبهالوقت نمّر على صاحبك من تحت 😄</p><button id="rename" class="ghost">غيّر اسمي</button></div><div class="gap">${scores()}</div>${rb}`;
       return;
     }
     if (S.phase === 'over') {
       const [a, b] = S.players, sa = S.score[a.pid] || 0, sb = S.score[b?.pid] || 0;
       const w = sa === sb ? null : (sa > sb ? a : b);
       const sub = !w ? 'ما حدا ربح' : (w.pid === pid ? 'مبروك! إنت الفايز' : 'الفايز');
-      app.innerHTML = `${bar}<div class="winner"><div class="trophy" aria-hidden="true"></div><p>${sub}</p><div class="big">${w ? esc(w.name) : 'تعادل!'}</div></div>${scores()}<p class="muted center">استنى الحكم يبلش لعبة جديدة.</p>`;
+      app.innerHTML = `${bar}<div class="winner"><div class="trophy" aria-hidden="true"></div><p>${sub}</p><div class="big">${w ? esc(w.name) : 'تعادل!'}</div></div>${scores()}<p class="muted center">استنى الحكم يبلش لعبة جديدة.</p>${rb}`;
       return;
     }
     const q = S.q;
@@ -529,24 +743,25 @@ function startPlayer(code) {
     else if (S.phase === 'count') mid = cdHtml();
     else if (S.phase === 'buzz') mid = `<div class="buzzwrap"><button id="buzz" class="buzz ${pressed ? '' : 'live'}" ${pressed ? 'disabled' : ''}>${pressed ? 'كبست!' : 'اكبس!'}</button></div>`;
     else if (S.phase === 'answer') {
-      const mine = S.turn === pid;
-      mid = mine ? `<div class="turnbar p${idx(S.turn)} mine"><small>دورك!</small>احكي جوابك بصوت عالي</div>` : `<div class="turnbar p${idx(S.turn)}"><small>الدور لـ</small>${esc(nm(S.turn))}</div>`;
+      const mine = S.turn === pid, left = (S.jok || {})[pid] || {};
+      mid = (mine ? `<div class="turnbar p${idx(S.turn)} mine"><small>دورك!</small>احكي جوابك بصوت عالي</div>` : `<div class="turnbar p${idx(S.turn)}"><small>الدور لـ</small>${esc(nm(S.turn))}</div>`)
+        + (S.set && S.set.timer ? timerHtml(S.paused) : '')
+        + (mine && S.set && S.set.jokers ? `<div class="jokers">${Object.entries(JOKERS).map(([k, l]) => `<button class="jk ${k}" data-j="${k}" ${left[k] && !(k === 'dbl' && S.dbl[pid]) ? '' : 'disabled'}>${l}</button>`).join('')}</div>` : '');
     }
     app.innerHTML = `${bar}${scores()}
-      <div class="qcard"><div class="qhead"><span class="catb">${esc(q.cat)}</span><span>سؤال ${S.qi + 1} من ${S.total}</span></div>
-      <div class="prog"><i style="width:${(S.qi + 1) / S.total * 100}%"></i></div>
-      <div class="qtext">${esc(q.q)}</div></div>
+      ${qcard(q.cat, q.q, S.qi, S.total, S.golden)}
       ${S.msg ? `<div class="msg">${esc(S.msg)}</div>` : ''}
       ${mid}
-      ${board(q)}`;
+      ${board(q)}${inGame ? rb : ''}`;
   }
   function board(q) {
     return `<ol class="board">${q.slots.map((s, i) => {
-      const cls = s.t == null ? 'hidden' : (s.by != null ? 'by' + idx(s.by) : 'miss') + ' ' + flipCls(S.qi + ':' + i);
-      return `<li style="--d:${i}"><div class="ans ${cls}"><span class="rk">${s.r}</span><span class="tx">${s.t == null ? '• • •' : esc(s.t) + (s.by != null ? ` <small>— ${esc(nm(s.by))}</small>` : '')}</span><span class="pts">${s.p} نقطة</span></div></li>`;
+      const cls = s.t == null ? 'hidden' + (s.h ? ' hinted' : '') : (s.by != null ? 'by' + idx(s.by) : 'miss') + ' ' + flipCls(S.qi + ':' + i);
+      const txt = s.t == null ? (s.h ? `${esc(s.h)}… <span class="tag hintt">تلميح</span>` : '• • •') : esc(s.t) + (s.by != null ? ` <small>— ${esc(nm(s.by))}</small>` : '');
+      return `<li style="--d:${i}"><div class="ans ${cls}"><span class="rk">${s.r}</span><span class="tx">${txt}</span><span class="pts">${s.p} نقطة</span></div></li>`;
     }).join('')}</ol>`;
   }
-  function spectate() { return S.q ? `<div class="qcard gap"><div class="qtext">${esc(S.q.q)}</div></div>${S.msg ? `<div class="msg">${esc(S.msg)}</div>` : ''}${board(S.q)}` : ''; }
+  function spectate() { return S.q ? `${qcard(S.q.cat, S.q.q, S.qi, S.total, S.golden)}${S.msg ? `<div class="msg">${esc(S.msg)}</div>` : ''}${board(S.q)}` : ''; }
   function nameForm() {
     const last = store.get('min-alawwal-lastname') || '';
     return `<form class="card stack gap"><h2>شو اسمك؟</h2><p>غرفة <b dir="ltr">${esc(code)}</b></p>
