@@ -363,7 +363,7 @@ function startHost(resume) {
           <h2>الفئات</h2>
           <div class="cats">${CATS.map(c => `<button class="chip ${S.cats.includes(c) ? 'on' : ''}" data-a="cat" data-v="${esc(c)}" aria-pressed="${S.cats.includes(c)}">${esc(c)} <small>(${counts[c]})</small></button>`).join('')}</div>
           <h2>عدد الأسئلة</h2>
-          <div class="count">${[5, 10, 15].map(n => `<button class="chip ${S.count === n ? 'on' : ''}" data-a="count" data-v="${n}">${n}</button>`).join('')}</div>
+          <div class="count">${[5, 10, 15, 20].map(n => `<button class="chip ${S.count === n ? 'on' : ''}" data-a="count" data-v="${n}">${n}</button>`).join('')}</div>
           <p class="muted">متوفر ${avail} سؤال بالفئات اللي اخترتها${avail < S.count ? ` — رح تلعبوا ${avail} بس` : ''}.</p>
           <button class="wide" data-a="start" ${S.players.length === 2 && avail ? '' : 'disabled'}>يلا نبلش!</button>
           ${S.players.length < 2 ? '<p class="muted">لازم يدخل لاعبين عشان تبلش.</p>' : ''}
