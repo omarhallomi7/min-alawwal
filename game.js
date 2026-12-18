@@ -129,6 +129,7 @@ function home() {
     <section class="hero">
       <h1>مين الأول؟</h1>
       <p>لعبة أسئلة ترتيب للقعدات: حكم وتنين بيتنافسوا، كل واحد من تلفونه.</p>
+      <p class="muted">${BANK.length} سؤال بـ ${CATS.length} فئات</p>
     </section>
     <div class="grid2">
       <div class="card stack">
