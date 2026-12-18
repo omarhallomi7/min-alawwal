@@ -1,0 +1,503 @@
+{
+// ============ أدوات عامة ============
+const app = document.getElementById('app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const params = new URLSearchParams(location.search);
+const LOCAL = params.has('local');           // وضع تجربة على نفس الجهاز (بدون إنترنت)
+const PREFIX = 'min-alawwal-v1-';
+const store = {
+  get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  del(k){ try { localStorage.removeItem(k); } catch {} },
+};
+const rid = n => { const s='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let r=''; for (const x of crypto.getRandomValues(new Uint32Array(n))) r += s[x % s.length]; return r; };
+const shuffle = a => { a = a.slice(); for (let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; };
+
+// ============ بنك الأسئلة ============
+const BANK = (window.QUESTIONS || []).map((q, id) => {
+  const a = q.a.map((x, i) => Array.isArray(x) ? { t: x[0], r: x[1] } : { t: x, r: i + 1 });
+  a.forEach(x => x.p = a.length + 1 - x.r);
+  return { ...q, id, a };
+});
+const CATS = [...new Set(BANK.map(q => q.cat))];
+
+// ============ أصوات ============
+let actx;
+function beep(f = 660, d = .15, type = 'square', when = 0) {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+    const o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime + when;
+    o.type = type; o.frequency.value = f; g.gain.setValueAtTime(.12, t); g.gain.exponentialRampToValueAtTime(.001, t + d);
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t + d);
+  } catch {}
+}
+const sfx = {
+  buzz(){ beep(880,.25,'square'); },
+  hit(){ beep(660,.12,'triangle'); beep(990,.2,'triangle',.12); },
+  pass(){ beep(520,.15,'triangle'); beep(440,.2,'triangle',.15); },
+  miss(){ beep(180,.35,'sawtooth'); },
+  end(){ [523,659,784,1046].forEach((f,i)=>beep(f,.18,'triangle',i*.12)); },
+};
+const vibrate = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch {} };
+
+// ============ الاتصال ============
+// الحكم هو "السيرفر": كل الأجهزة بتتصل فيه مباشرة (WebRTC عبر PeerJS)
+function hostNet(code, onMsg, onStatus) {
+  if (LOCAL) {
+    const bc = new BroadcastChannel(PREFIX + code);
+    bc.onmessage = e => { const d = e.data; if (d.to === 'host') onMsg(d.from, d.msg); };
+    setTimeout(() => onStatus('ok'));
+    return { broadcast(m){ bc.postMessage({ to: '*', msg: m }); }, send(pid, m){ bc.postMessage({ to: pid, msg: m }); } };
+  }
+  const conns = new Map();
+  let peer;
+  function open() {
+    onStatus('wait');
+    peer = new Peer(PREFIX + code, { debug: 0 });
+    peer.on('open', () => onStatus('ok'));
+    peer.on('connection', c => {
+      c.on('data', m => {
+        if (!m || typeof m !== 'object' || typeof m.pid !== 'string') return;
+        if (conns.get(m.pid) !== c) { conns.set(m.pid, c); c._pid = m.pid; }
+        onMsg(m.pid, m);
+      });
+      c.on('close', () => { if (c._pid && conns.get(c._pid) === c) { conns.delete(c._pid); onMsg(c._pid, { t: 'leave' }); } });
+    });
+    peer.on('disconnected', () => { onStatus('wait'); setTimeout(() => { if (!peer.destroyed) peer.reconnect(); }, 1500); });
+    peer.on('error', e => {
+      if (e.type === 'unavailable-id') { onStatus('wait'); peer.destroy(); setTimeout(open, 4000); }
+      else if (e.type !== 'peer-unavailable') onStatus('err');
+    });
+  }
+  open();
+  return {
+    broadcast(m){ for (const c of conns.values()) if (c.open) try { c.send(m); } catch {} },
+    send(pid, m){ const c = conns.get(pid); if (c && c.open) try { c.send(m); } catch {} },
+  };
+}
+
+function clientNet(code, pid, onMsg, onStatus, hello) {
+  if (LOCAL) {
+    const bc = new BroadcastChannel(PREFIX + code);
+    bc.onmessage = e => { const d = e.data; if (d.to === pid || d.to === '*') onMsg(d.msg); };
+    const send = m => bc.postMessage({ to: 'host', from: pid, msg: { ...m, pid } });
+    setTimeout(() => { onStatus('ok'); send(hello()); });
+    return { send, check(){} };
+  }
+  let peer = null, conn = null, timer = null, guard = null;
+  const retry = (ms = 2000) => { clearTimeout(timer); timer = setTimeout(connect, ms); };
+  function connect() {
+    clearTimeout(timer); clearTimeout(guard);
+    if (!peer || peer.destroyed) { makePeer(); return; }
+    if (peer.disconnected) { peer.reconnect(); retry(2500); return; }
+    if (!peer.open) { retry(1500); return; }
+    if (conn) { try { conn.close(); } catch {} }
+    onStatus('wait');
+    const c = conn = peer.connect(PREFIX + code, { reliable: true });
+    guard = setTimeout(() => { if (conn === c && !c.open) { onStatus('nohost'); retry(0); } }, 9000);
+    c.on('open', () => { if (conn !== c) return; clearTimeout(guard); onStatus('ok'); c.send({ ...hello(), pid }); });
+    c.on('data', m => { if (conn === c) onMsg(m); });
+    c.on('close', () => { if (conn === c) { onStatus('wait'); retry(); } });
+    c.on('error', () => { if (conn === c) { onStatus('wait'); retry(); } });
+  }
+  function makePeer() {
+    peer = new Peer({ debug: 0 });
+    peer.on('open', connect);
+    peer.on('disconnected', () => setTimeout(() => { if (!peer.destroyed) peer.reconnect(); }, 1500));
+    peer.on('error', e => {
+      if (e.type === 'peer-unavailable') { onStatus('nohost'); retry(3000); }
+      else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) { onStatus('wait'); retry(3000); }
+    });
+  }
+  makePeer();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !(conn && conn.open)) retry(0); });
+  return {
+    send(m){ if (conn && conn.open) try { conn.send({ ...m, pid }); } catch {} },
+    check(){ if (!(conn && conn.open)) retry(0); },
+  };
+}
+
+const netLabel = s => ({ ok: ['ok', 'متصل'], wait: ['wait', 'عم يتصل…'], nohost: ['err', 'الحكم مش متصل'], err: ['err', 'مشكلة بالاتصال'] }[s] || ['wait', 'عم يتصل…']);
+const topBar = (status, extra = '') => { const [c, t] = netLabel(status); return `<div class="top"><div class="logo">مين الأول؟</div><div class="row">${extra}<span class="net ${c}">${t}</span></div></div>`; };
+const joinUrl = code => location.origin + location.pathname + '?room=' + code + (LOCAL ? '&local=1' : '');
+
+// ============ الصفحة الرئيسية ============
+function home() {
+  const saved = store.get('min-alawwal-host');
+  app.innerHTML = `
+    <section class="hero">
+      <h1>مين الأول؟</h1>
+      <p>لعبة أسئلة ترتيب للقعدات: حكم وتنين بيتنافسوا، كل واحد من تلفونه.</p>
+    </section>
+    <div class="grid2">
+      <div class="card stack">
+        <h2>أنا الحكم</h2>
+        <p>افتح غرفة، خلي الشباب يمسحوا الباركود، اختار الفئات وابدأ.</p>
+        <button id="newHost" class="wide">افتح لعبة جديدة</button>
+        ${saved ? `<button id="resume" class="wide ghost" style="background:var(--soft);color:var(--ink)">كمّل اللعبة السابقة (${esc(saved.code)})</button>` : ''}
+      </div>
+      <div class="card stack">
+        <h2>أنا لاعب</h2>
+        <p>امسح الباركود من تلفون الحكم، أو اكتب كود الغرفة:</p>
+        <form id="joinForm" class="row"><input id="codeIn" type="text" maxlength="6" placeholder="مثلاً K7QX" autocomplete="off" style="flex:1;direction:ltr;text-transform:uppercase"><button>ادخل</button></form>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2 style="margin-bottom:8px">طريقة اللعب</h2>
+      <ol class="rules">
+        <li>كل سؤال إله قائمة مرتبة (مثلاً أكبر 10 دول مساحة). القائمة بتبين بس عند الحكم.</li>
+        <li>بعد ما الحكم يقرأ السؤال ويفتح الكبسة، اللي بيكبس أسرع بياخد الدور.</li>
+        <li>صاحب الدور بيحكي جواب بصوت عالي، والحكم بيكبس عليه من القائمة أو بيكبس "غلط".</li>
+        <li>إذا جوابك هو <b>الأعلى بالترتيب من اللي لسا ما انحكوا</b> بتكمل. إذا صح بس مش الأعلى، بتاخد نقاطه والدور بيروح للتاني.</li>
+        <li>النقاط حسب الترتيب: الأول بياخد أكثر نقاط والأخير نقطة وحدة.</li>
+        <li>السؤال بيخلص لما تنحكى كل الأجوبة، أو لما التنين يغلطوا ورا بعض.</li>
+      </ol>
+    </div>`;
+  document.getElementById('newHost').onclick = () => { store.del('min-alawwal-host'); startHost(null); };
+  const r = document.getElementById('resume'); if (r) r.onclick = () => startHost(saved);
+  document.getElementById('joinForm').onsubmit = e => {
+    e.preventDefault();
+    const c = document.getElementById('codeIn').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (c) location.href = joinUrl(c);
+  };
+}
+
+// ============ الحكم ============
+function startHost(resume) {
+  let S = resume || {
+    code: rid(4), phase: 'lobby', players: [], score: {}, cats: CATS.slice(), count: 10,
+    qList: [], qi: 0, turn: null, revealed: {}, misses: 0, end: null, msg: '', ev: null, used: [],
+  };
+  let status = 'wait';
+  const hist = [];
+  history.replaceState(null, '', location.pathname + '?host=' + S.code + (LOCAL ? '&local=1' : ''));
+  const net = hostNet(S.code, onMsg, st => { status = st; render(); });
+
+  const P = pid => S.players.find(p => p.pid === pid);
+  const idx = pid => S.players.findIndex(p => p.pid === pid);
+  const other = pid => (S.players.find(p => p.pid !== pid) || {}).pid || null;
+  const nm = pid => (P(pid) || {}).name || '؟';
+  const Q = () => BANK[S.qList[S.qi]];
+
+  function pub() {
+    const q = ['ready', 'buzz', 'answer', 'reveal'].includes(S.phase) ? Q() : null;
+    return {
+      code: S.code, phase: S.phase, qi: S.qi, total: S.qList.length, turn: S.turn, misses: S.misses, end: S.end, msg: S.msg, ev: S.ev,
+      players: S.players.map(p => ({ pid: p.pid, name: p.name, online: p.online })), score: S.score,
+      q: q && { cat: q.cat, q: q.q, slots: q.a.map((x, i) => (S.revealed[i] != null || S.phase === 'reveal') ? { t: x.t, r: x.r, p: x.p, by: S.revealed[i] ?? null } : { r: x.r, p: x.p }) },
+    };
+  }
+  function commit(ev) {
+    if (ev) S.ev = { k: ev, n: Date.now() };
+    store.set('min-alawwal-host', S);
+    net.broadcast({ t: 'state', s: pub() });
+    render();
+  }
+  function act(fn, ev) {
+    hist.push(JSON.stringify(S)); if (hist.length > 80) hist.shift();
+    fn(); commit(ev);
+  }
+  function undo() {
+    if (!hist.length) return;
+    const keep = S.players; S = JSON.parse(hist.pop()); S.players = keep;
+    S.msg = 'الحكم رجّع آخر خطوة'; commit('undo');
+  }
+
+  function onMsg(pid, m) {
+    if (!pid) return;
+    const p = P(pid);
+    if (m.t === 'hello' || m.t === 'join') {
+      const name = String(m.name || '').trim().slice(0, 20);
+      if (p) { p.online = true; if (name) p.name = name; }
+      else if (m.t === 'join' && name) {
+        if (S.players.length < 2) { S.players.push({ pid, name, online: true }); S.score[pid] = S.score[pid] || 0; sfx.hit(); }
+        else net.send(pid, { t: 'full' });
+      }
+      commit();
+      net.send(pid, { t: 'state', s: pub() });
+    } else if (m.t === 'leave') {
+      if (p) { p.online = false; commit(); }
+    } else if (m.t === 'buzz') {
+      if (S.phase === 'buzz' && p) { act(() => { S.turn = pid; S.phase = 'answer'; S.misses = 0; S.msg = `${p.name} كبس الأول!`; }, 'buzz'); sfx.buzz(); }
+    }
+  }
+
+  // --- أفعال الحكم ---
+  const A = {
+    cat(c){ S.cats = S.cats.includes(c) ? S.cats.filter(x => x !== c) : [...S.cats, c]; commit(); },
+    count(n){ S.count = n; commit(); },
+    remove(pid){ S.players = S.players.filter(p => p.pid !== pid); delete S.score[pid]; net.send(pid, { t: 'kicked' }); commit(); },
+    start(){
+      const pool = shuffle(BANK.filter(q => S.cats.includes(q.cat)));
+      const fresh = pool.filter(q => !S.used.includes(q.id));
+      const pick = (fresh.length >= S.count ? fresh : [...fresh, ...pool.filter(q => S.used.includes(q.id))]).slice(0, S.count);
+      if (!pick.length) return;
+      act(() => {
+        S.qList = pick.map(q => q.id); S.used = [...new Set([...S.used, ...S.qList])];
+        S.qi = 0; S.phase = 'ready'; S.revealed = {}; S.turn = null; S.misses = 0; S.end = null; S.msg = '';
+        S.players.forEach(p => S.score[p.pid] = 0);
+      }, 'start');
+    },
+    open(){ act(() => { S.phase = 'buzz'; S.msg = ''; }, 'open'); },
+    give(pid){ act(() => { S.phase = 'answer'; S.turn = pid; S.misses = 0; S.msg = `الحكم أعطى الدور لـ ${nm(pid)}`; }, 'buzz'); },
+    swap(){
+      const inGame = new Set(S.qList);
+      const alt = shuffle(BANK.filter(q => S.cats.includes(q.cat) && !inGame.has(q.id)));
+      if (!alt.length) return;
+      act(() => { S.qList[S.qi] = alt[0].id; S.used = [...new Set([...S.used, alt[0].id])]; S.msg = 'تبدّل السؤال'; }, 'swap');
+    },
+    pick(i){
+      const q = Q(); if (!S.turn || S.revealed[i] != null) return;
+      const top = Math.min(...q.a.filter((x, j) => S.revealed[j] == null).map(x => x.r));
+      const a = q.a[i], who = S.turn, isTop = a.r === top;
+      act(() => {
+        S.revealed[i] = who; S.score[who] = (S.score[who] || 0) + a.p; S.misses = 0;
+        if (q.a.every((x, j) => S.revealed[j] != null)) {
+          S.phase = 'reveal'; S.end = 'all'; S.turn = null; S.msg = `"${a.t}" صح (+${a.p}) — وانحكت كل الأجوبة!`;
+        } else if (isTop) {
+          S.msg = `"${a.t}" صح وهو الأعلى (+${a.p}) — ${nm(who)} بيكمل`;
+        } else {
+          S.turn = other(who); S.msg = `"${a.t}" صح (+${a.p}) بس في جواب أعلى منه — الدور لـ ${nm(S.turn)}`;
+        }
+      }, S.phase === 'answer' && !isTop ? 'pass' : 'hit');
+      if (S.phase === 'reveal') sfx.end(); else isTop ? sfx.hit() : sfx.pass();
+    },
+    wrong(){
+      if (!S.turn) return;
+      const who = S.turn;
+      act(() => {
+        S.misses++;
+        if (S.misses >= 2) { S.phase = 'reveal'; S.end = 'nobody'; S.turn = null; S.msg = `${nm(who)} كمان ما عرف — خلص السؤال`; }
+        else { S.turn = other(who); S.msg = `${nm(who)} ما عرف — الدور لـ ${nm(S.turn)}`; }
+      }, 'miss');
+      sfx.miss();
+    },
+    endq(){ act(() => { S.phase = 'reveal'; S.end = 'ref'; S.turn = null; S.msg = 'الحكم أنهى السؤال'; }, 'end'); },
+    next(){
+      act(() => {
+        S.qi++; S.revealed = {}; S.turn = null; S.misses = 0; S.end = null; S.msg = '';
+        S.phase = S.qi >= S.qList.length ? 'over' : 'ready';
+      }, S.qi + 1 >= S.qList.length ? 'over' : 'next');
+      if (S.phase === 'over') sfx.end();
+    },
+    again(){ act(() => { S.phase = 'lobby'; S.qList = []; S.qi = 0; S.msg = ''; S.players.forEach(p => S.score[p.pid] = 0); }, 'lobby'); },
+    undo,
+    copy(){ const u = joinUrl(S.code); try { navigator.clipboard.writeText(u).then(() => { flash('انتسخ اللينك'); }, () => flash('انسخه يدوياً')); } catch { flash('انسخه يدوياً'); } },
+    share(){ const u = joinUrl(S.code); if (navigator.share) navigator.share({ title: 'مين الأول؟', text: 'ادخل على اللعبة', url: u }).catch(() => {}); else A.copy(); },
+    quit(){ store.del('min-alawwal-host'); location.href = location.pathname + (LOCAL ? '?local=1' : ''); },
+  };
+  let flashT; function flash(t){ const el = document.getElementById('flash'); if (el) { el.textContent = t; clearTimeout(flashT); flashT = setTimeout(() => el.textContent = '', 2000); } }
+
+  app.onclick = e => {
+    const b = e.target.closest('[data-a]'); if (!b || b.disabled) return;
+    const fn = A[b.dataset.a]; if (fn) fn(b.dataset.v != null ? (b.dataset.a === 'count' || b.dataset.a === 'pick' ? +b.dataset.v : b.dataset.v) : undefined);
+  };
+
+  function scores() {
+    return `<div class="scores">${[0, 1].map(i => {
+      const p = S.players[i];
+      if (!p) return `<div class="sc"><span class="nm muted">بانتظار لاعب…</span></div>`;
+      return `<div class="sc p${i} ${S.turn === p.pid ? 'turn' : ''}"><div><div class="nm">${esc(p.name)}</div>${p.online ? '' : '<div class="off">مش متصل</div>'}</div><div class="pt">${S.score[p.pid] || 0}</div></div>`;
+    }).join('')}</div>`;
+  }
+
+  function render() {
+    const bar = topBar(status);
+    if (S.phase === 'lobby') return renderLobby(bar);
+    if (S.phase === 'over') return renderOver(bar);
+    const q = Q(), ready = S.players.length === 2;
+    const top = Math.min(...q.a.filter((x, j) => S.revealed[j] == null).map(x => x.r));
+    const canPick = S.phase === 'answer';
+    const rows = q.a.map((x, i) => {
+      const by = S.revealed[i], bi = by != null ? idx(by) : -1;
+      const cls = by != null ? `by${bi}` : (S.phase === 'reveal' ? 'miss' : (canPick && x.r === top ? 'top' : ''));
+      return `<li><button class="ans ${cls}" data-a="pick" data-v="${i}" ${!canPick || by != null ? 'disabled' : ''}>
+        <span class="rk">${x.r}</span><span class="tx">${esc(x.t)}${by == null && canPick && x.r === top ? '<span class="tag">الأعلى</span>' : ''}${by != null ? ` <small>— ${esc(nm(by))}</small>` : ''}</span><span class="pts">${x.p} نقطة</span></button></li>`;
+    }).join('');
+    let ctrl = '', banner = '';
+    if (S.phase === 'ready') {
+      banner = `<div class="msg">اقرأ السؤال بصوت عالي، وبعدين افتح الكبسة</div>`;
+      ctrl = `<button data-a="open" ${ready ? '' : 'disabled'}>افتح الكبسة 🔔</button><button class="ghost" data-a="swap">بدّل السؤال</button>`;
+    } else if (S.phase === 'buzz') {
+      banner = `<div class="msg">الكبسة مفتوحة… مين الأسرع؟</div>`;
+      ctrl = S.players.map((p, i) => `<button class="ghost" data-a="give" data-v="${esc(p.pid)}">أعطِ الدور لـ ${esc(p.name)}</button>`).join('') + `<button class="ghost" data-a="endq">ولا حدا كبس — أنهِ السؤال</button>`;
+    } else if (S.phase === 'answer') {
+      const ti = idx(S.turn);
+      banner = `<div class="turnbar p${ti}">الدور لـ ${esc(nm(S.turn))}</div>`;
+      ctrl = `<button class="bad" data-a="wrong">غلط / ما بعرف ✗</button><button class="ghost" data-a="endq">أنهِ السؤال</button>`;
+    } else if (S.phase === 'reveal') {
+      ctrl = `<button data-a="next">${S.qi + 1 >= S.qList.length ? 'شوف النتيجة النهائية' : 'السؤال الجاي ←'}</button>`;
+    }
+    app.innerHTML = `${bar}${scores()}
+      <div class="qhead"><span>سؤال ${S.qi + 1} من ${S.qList.length}</span><span>${esc(q.cat)} · كود الغرفة ${esc(S.code)}</span></div>
+      <div class="qtext">${esc(q.q)}</div>
+      ${S.msg ? `<div class="msg">${esc(S.msg)}</div>` : ''}${banner}
+      ${canPick ? '<p class="muted">اكبس على الجواب اللي انحكى:</p>' : ''}
+      <ol class="board">${rows}</ol>
+      <div class="controls">${ctrl}<button class="ghost" data-a="undo" ${hist.length ? '' : 'disabled'}>↶ تراجع</button></div>
+      ${ready ? '' : '<p class="err">في لاعب ناقص — الكبسة ما بتفتح إلا بوجود لاعبين.</p>'}`;
+  }
+
+  function renderLobby(bar) {
+    const u = joinUrl(S.code);
+    let qrImg = '';
+    try { const qr = qrcode(0, 'M'); qr.addData(u); qr.make(); qrImg = `<img alt="باركود الدخول" src="${qr.createDataURL(8, 2)}">`; } catch {}
+    const counts = Object.fromEntries(CATS.map(c => [c, BANK.filter(q => q.cat === c).length]));
+    const avail = BANK.filter(q => S.cats.includes(q.cat)).length;
+    app.innerHTML = `${bar}
+      <div class="grid2">
+        <div class="card stack">
+          <h2>خلي الشباب يدخلوا</h2>
+          <div class="qr">${qrImg}</div>
+          <div class="code">${esc(S.code)}</div>
+          <div class="link">${esc(u)}</div>
+          <div class="row"><button class="ghost" style="background:var(--soft);color:var(--ink);flex:1" data-a="copy">انسخ اللينك</button><button class="ghost" style="background:var(--soft);color:var(--ink);flex:1" data-a="share">شارك</button></div>
+          <div id="flash" class="muted" aria-live="polite"></div>
+        </div>
+        <div class="card stack">
+          <h2>اللاعبين (${S.players.length}/2)</h2>
+          <div>${[0, 1].map(i => { const p = S.players[i]; return p
+            ? `<div class="slot"><span class="dot" style="background:var(--${i ? 'b' : 'a'})"></span><span style="flex:1">${esc(p.name)}</span>${p.online ? '' : '<small class="muted">مش متصل</small>'}<button class="ghost" style="min-height:36px;padding:4px 10px;background:#dde2fa;color:var(--ink)" data-a="remove" data-v="${esc(p.pid)}">شيل</button></div>`
+            : `<div class="slot muted">بانتظار لاعب ${i + 1}…</div>`; }).join('')}</div>
+          <h2>الفئات</h2>
+          <div class="cats">${CATS.map(c => `<button class="chip ${S.cats.includes(c) ? 'on' : ''}" data-a="cat" data-v="${esc(c)}" aria-pressed="${S.cats.includes(c)}">${esc(c)} <small>(${counts[c]})</small></button>`).join('')}</div>
+          <h2>عدد الأسئلة</h2>
+          <div class="count">${[5, 10, 15].map(n => `<button class="chip ${S.count === n ? 'on' : ''}" data-a="count" data-v="${n}">${n}</button>`).join('')}</div>
+          <p class="muted">متوفر ${avail} سؤال بالفئات اللي اخترتها${avail < S.count ? ` — رح تلعبوا ${avail} بس` : ''}.</p>
+          <button class="wide" data-a="start" ${S.players.length === 2 && avail ? '' : 'disabled'}>يلا نبلش!</button>
+          ${S.players.length < 2 ? '<p class="muted">لازم يدخل لاعبين عشان تبلش.</p>' : ''}
+          <button class="ghost wide" style="background:transparent;color:var(--ink);box-shadow:none" data-a="quit">سكّر الغرفة</button>
+        </div>
+      </div>`;
+  }
+
+  function renderOver(bar) {
+    const [a, b] = S.players, sa = S.score[a?.pid] || 0, sb = S.score[b?.pid] || 0;
+    const title = sa === sb ? 'تعادل!' : `الفايز: ${esc((sa > sb ? a : b).name)}`;
+    app.innerHTML = `${bar}<div class="winner"><div class="big">${title}</div></div>${scores()}
+      <div class="controls"><button data-a="again">لعبة جديدة بنفس اللاعبين</button><button class="ghost" data-a="undo" ${hist.length ? '' : 'disabled'}>↶ تراجع</button><button class="ghost" data-a="quit">سكّر الغرفة</button></div>`;
+  }
+
+  commit();
+}
+
+// ============ اللاعب ============
+function startPlayer(code) {
+  let pid = (LOCAL && params.get('pid')) || store.get('min-alawwal-pid');
+  if (!pid) { pid = rid(12); store.set('min-alawwal-pid', pid); }
+  let name = (LOCAL && params.get('pid')) ? '' : (store.get('min-alawwal-name-' + code) || '');
+  let S = null, status = 'wait', full = false, kicked = false, lastEv = 0, pressed = false, lastJoin = 0;
+  const net = clientNet(code, pid, onMsg, st => { status = st; render(); }, () => ({ t: name ? 'join' : 'hello', name }));
+
+  const me = () => S && S.players.find(p => p.pid === pid);
+  const idx = id => S.players.findIndex(p => p.pid === id);
+  const nm = id => (S.players.find(p => p.pid === id) || {}).name || '؟';
+
+  function onMsg(m) {
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'full') { full = true; render(); return; }
+    if (m.t === 'kicked') { kicked = true; store.del('min-alawwal-name-' + code); name = ''; render(); return; }
+    if (m.t !== 'state') return;
+    const prev = S; S = m.s; full = full && !me();
+    if (S.phase !== 'buzz') pressed = false;
+    if (S.ev && S.ev.n !== lastEv) {
+      if (lastEv) {
+        const k = S.ev.k, mine = S.turn === pid;
+        if (k === 'buzz') { mine ? (sfx.buzz(), vibrate(200)) : sfx.pass(); }
+        else if (k === 'open') { beep(990, .1); vibrate(80); }
+        else if (k === 'hit') sfx.hit();
+        else if (k === 'pass') { sfx.pass(); if (mine) vibrate([80, 60, 80]); }
+        else if (k === 'miss') { sfx.miss(); if (mine) vibrate([80, 60, 80]); }
+        else if (k === 'over' || (k === 'end')) sfx.end();
+      }
+      lastEv = S.ev.n;
+    }
+    render();
+  }
+
+  function scores() {
+    return `<div class="scores">${[0, 1].map(i => {
+      const p = S.players[i];
+      if (!p) return `<div class="sc"><span class="nm muted">بانتظار لاعب…</span></div>`;
+      return `<div class="sc p${i} ${S.turn === p.pid ? 'turn' : ''}"><div><div class="nm">${esc(p.name)}${p.pid === pid ? ' (إنت)' : ''}</div></div><div class="pt">${S.score[p.pid] || 0}</div></div>`;
+    }).join('')}</div>`;
+  }
+
+  app.onsubmit = e => {
+    e.preventDefault();
+    const v = (document.getElementById('nameIn') || {}).value || '';
+    const n = v.trim().slice(0, 20); if (!n) return;
+    name = n; kicked = false; store.set('min-alawwal-name-' + code, name); store.set('min-alawwal-lastname', name);
+    beep(1, .01); // يفتح الصوت على الموبايل
+    net.send({ t: 'join', name }); net.check(); render();
+  };
+  app.onpointerdown = e => {
+    const b = e.target.closest('#buzz'); if (!b || b.disabled) return;
+    e.preventDefault(); pressed = true; vibrate(40); net.send({ t: 'buzz' }); render();
+  };
+  app.onclick = e => {
+    if (e.target.closest('#rename')) { name = ''; store.del('min-alawwal-name-' + code); render(); }
+  };
+
+  function render() {
+    const bar = topBar(status);
+    if (kicked) { app.innerHTML = `${bar}<div class="card"><h2>الحكم شالك من اللعبة</h2><p>بتقدر تدخل من جديد بكتابة اسمك.</p></div>${nameForm()}`; return; }
+    if (!name) { app.innerHTML = `${bar}${nameForm()}`; return; }
+    if (!S) { app.innerHTML = `${bar}<div class="card"><h2>أهلاً ${esc(name)}</h2><p>عم نتصل بالحكم (غرفة ${esc(code)})… تأكد إن صفحة الحكم مفتوحة.</p></div>`; return; }
+    const m = me();
+    if (!m) {
+      app.innerHTML = `${bar}<div class="card stack"><h2>${full ? 'اللعبة مليانة' : 'عم ندخلك…'}</h2><p>${full ? 'في لاعبين جوا. بتقدر تتفرج من هون.' : ''}</p></div>${S.phase !== 'lobby' ? scores() + spectate() : ''}`;
+      if (!full && Date.now() - lastJoin > 3000) { lastJoin = Date.now(); net.send({ t: 'join', name }); }
+      return;
+    }
+    if (S.phase === 'lobby') {
+      app.innerHTML = `${bar}<div class="card stack" style="text-align:center"><h2>إنت جوا يا ${esc(m.name)}!</h2><p>استنى الحكم يختار الفئات ويبلش.</p><button id="rename" class="ghost" style="background:var(--soft);color:var(--ink)">غيّر اسمي</button></div><div style="margin-top:14px">${scores()}</div>`;
+      return;
+    }
+    if (S.phase === 'over') {
+      const [a, b] = S.players, sa = S.score[a.pid] || 0, sb = S.score[b?.pid] || 0;
+      const title = sa === sb ? 'تعادل!' : ((sa > sb ? a : b).pid === pid ? 'مبروك! إنت الفايز 🏆' : `الفايز: ${esc((sa > sb ? a : b).name)}`);
+      app.innerHTML = `${bar}<div class="winner"><div class="big">${title}</div></div>${scores()}<p class="muted" style="text-align:center">استنى الحكم يبلش لعبة جديدة.</p>`;
+      return;
+    }
+    const q = S.q;
+    let mid = '';
+    if (S.phase === 'ready') mid = `<div class="buzzwrap"><button id="buzz" class="buzz" disabled>استعد</button></div><p style="text-align:center">الحكم عم يقرأ السؤال… الكبسة بتفتح بعد شوي</p>`;
+    else if (S.phase === 'buzz') mid = `<div class="buzzwrap"><button id="buzz" class="buzz ${pressed ? '' : 'live'}" ${pressed ? 'disabled' : ''}>${pressed ? 'كبست!' : 'اكبس!'}</button></div>`;
+    else if (S.phase === 'answer') {
+      const mine = S.turn === pid;
+      mid = `<div class="turnbar p${idx(S.turn)}">${mine ? 'دورك! احكي جوابك بصوت عالي 🎤' : `الدور لـ ${esc(nm(S.turn))}`}</div>`;
+    }
+    app.innerHTML = `${bar}${scores()}
+      <div class="qhead"><span>سؤال ${S.qi + 1} من ${S.total}</span><span>${esc(q.cat)}</span></div>
+      <div class="qtext">${esc(q.q)}</div>
+      ${S.msg ? `<div class="msg">${esc(S.msg)}</div>` : ''}
+      ${mid}
+      ${board(q)}`;
+  }
+  function board(q) {
+    return `<ol class="board">${q.slots.map(s => {
+      const cls = s.t == null ? 'hidden' : (s.by != null ? 'by' + idx(s.by) : 'miss');
+      return `<li><div class="ans ${cls}"><span class="rk">${s.r}</span><span class="tx">${s.t == null ? '• • •' : esc(s.t) + (s.by != null ? ` <small>— ${esc(nm(s.by))}</small>` : '')}</span><span class="pts">${s.p} نقطة</span></div></li>`;
+    }).join('')}</ol>`;
+  }
+  function spectate() { return S.q ? `<div class="qtext" style="margin-top:14px">${esc(S.q.q)}</div>${S.msg ? `<div class="msg">${esc(S.msg)}</div>` : ''}${board(S.q)}` : ''; }
+  function nameForm() {
+    const last = store.get('min-alawwal-lastname') || '';
+    return `<form class="card stack" style="margin-top:14px"><h2>شو اسمك؟</h2><p>غرفة <b dir="ltr">${esc(code)}</b></p>
+      <input id="nameIn" type="text" maxlength="20" placeholder="اسمك أو اسم فريقك" value="${esc(last)}" autocomplete="nickname"><button class="wide">ادخل اللعبة</button></form>`;
+  }
+  render();
+}
+
+// ============ التشغيل ============
+if (!LOCAL && typeof Peer === 'undefined') {
+  app.innerHTML = '<div class="err">ما قدرنا نحمّل مكتبة الاتصال. حدّث الصفحة.</div>';
+} else if (params.get('room')) {
+  startPlayer(params.get('room').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6));
+} else if (params.get('host')) {
+  const saved = store.get('min-alawwal-host');
+  if (saved && saved.code === params.get('host')) startHost(saved); else home();
+} else home();
+}
