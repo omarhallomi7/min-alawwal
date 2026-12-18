@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>مين الأول؟ — تجربة على تلفون واحد</title>
+<meta name="theme-color" content="#12072e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link href="https://fonts.googleapis.com/css2?family=Lalezar&family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#12072e;--gold:#ffc83d;--a:#ff2e7e;--b:#16c8f5;--line:rgba(255,255,255,.14)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:#fff;font:15px/1.4 Cairo,Tahoma,sans-serif;overflow:hidden}
+.bar{position:fixed;top:0;left:0;right:0;z-index:5;background:#0b0420;border-bottom:1px solid var(--line);
+  padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) 8px max(8px,env(safe-area-inset-left))}
+.head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.head b{font-family:Lalezar,sans-serif;font-weight:400;font-size:20px;color:var(--gold)}
+.head a,.head button{color:#c4b8ff;font:inherit;font-size:13px;background:none;border:0;text-decoration:underline;cursor:pointer;padding:6px}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.tab{position:relative;min-height:46px;border-radius:14px;border:2px solid transparent;font:800 16px Cairo,sans-serif;color:#fff;cursor:pointer;opacity:.55;transition:opacity .15s,transform .15s}
+.tab.on{opacity:1;border-color:#fff;transform:translateY(-1px)}
+.tab.ref{background:linear-gradient(#ffd866,var(--gold));color:#2a1200}
+.tab.p1{background:linear-gradient(150deg,#ff5a9a,var(--a))}
+.tab.p2{background:linear-gradient(150deg,#5fe0ff,var(--b));color:#05222e}
+.tab i{position:absolute;top:-8px;inset-inline-start:-6px;font-style:normal;font-size:12px;background:#fff;color:#1a0f3a;border-radius:99px;padding:1px 8px;display:none;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+.tab i.show{display:block;animation:ping .8s ease-in-out infinite alternate}
+@keyframes ping{to{transform:scale(1.15)}}
+.help{font-size:13px;color:#c4b8ff;margin:8px 2px 0}
+.stage{position:fixed;left:0;right:0;bottom:0}
+iframe{position:absolute;inset:0;width:100%;height:100%;border:0;visibility:hidden}
+iframe.on{visibility:visible}
+@media (prefers-reduced-motion:reduce){.tab i.show{animation:none}}
+</style>
+</head>
+<body>
+<div class="bar" id="bar">
+  <div class="head"><b>تجربة على تلفون واحد</b><span><button id="restart">ابدأ من جديد</button><a href="./">رجوع</a></span></div>
+  <div class="tabs" role="tablist">
+    <button class="tab ref on" role="tab" data-i="0" aria-selected="true">الحكم<i></i></button>
+    <button class="tab p1" role="tab" data-i="1" aria-selected="false">لاعب 1<i></i></button>
+    <button class="tab p2" role="tab" data-i="2" aria-selected="false">لاعب 2<i></i></button>
+  </div>
+  <p class="help" id="help">التلات شغالين مع بعض. تنقّل بين التبويبات وإلعب كل الأدوار: اختار الفئات من الحكم، وبعد العد التنازلي روح على لاعب واكبس.</p>
+</div>
+<div class="stage" id="stage"></div>
+<script>
+{
+  const code = 'T' + Math.random().toString(36).slice(2, 5).toUpperCase().replace(/[^A-Z0-9]/g, 'X');
+  const srcs = [
+    `index.html?demo=1&code=${code}`,
+    `index.html?demo=1&room=${code}&pid=demoP1&name=${encodeURIComponent('لاعب 1')}`,
+    `index.html?demo=1&room=${code}&pid=demoP2&name=${encodeURIComponent('لاعب 2')}`,
+  ];
+  const stage = document.getElementById('stage'), bar = document.getElementById('bar');
+  const tabs = [...document.querySelectorAll('.tab')];
+  const frames = srcs.map((src, i) => { const f = document.createElement('iframe'); f.title = tabs[i].firstChild.textContent; f.allow = 'autoplay; screen-wake-lock'; stage.appendChild(f); return f; });
+  // الحكم أول، واللاعبين بعد ما يجهز
+  frames[0].src = srcs[0];
+  setTimeout(() => { frames[1].src = srcs[1]; frames[2].src = srcs[2]; }, 700);
+  let cur = 0;
+  const fit = () => { stage.style.top = bar.offsetHeight + 'px'; };
+  addEventListener('resize', fit); fit();
+  function show(i) {
+    cur = i;
+    frames.forEach((f, j) => { f.classList.toggle('on', j === i); try { f.contentWindow.postMessage({ demoActive: j === i }, location.origin); } catch {} });
+    tabs.forEach((t, j) => { t.classList.toggle('on', j === i); t.setAttribute('aria-selected', j === i); });
+  }
+  frames.forEach(f => f.addEventListener('load', () => show(cur)));
+  tabs.forEach(t => t.onclick = () => show(+t.dataset.i));
+  // علامة على التبويب لما يكون في إشي لازم تعمله هناك
+  addEventListener('message', e => {
+    if (e.origin !== location.origin || !e.data || e.data.demo !== 'p') return;
+    const i = e.data.pid === 'demoP1' ? 1 : 2, badge = tabs[i].querySelector('i');
+    const txt = e.data.phase === 'buzz' ? 'اكبس!' : (e.data.phase === 'answer' && e.data.mine ? 'دوره' : '');
+    badge.textContent = txt; badge.classList.toggle('show', !!txt);
+  });
+  document.getElementById('restart').onclick = () => location.reload();
+  show(0);
+}
+</script>
+</body>
+</html>

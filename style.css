@@ -44,6 +44,7 @@ button.hot{font-family:Lalezar,Cairo,sans-serif;font-weight:400;font-size:24px;m
 .bad{background:linear-gradient(#ff5a70,var(--red));color:#fff;box-shadow:0 5px 0 var(--red2),0 8px 18px rgba(0,0,0,.35)}
 .link-btn{background:none;box-shadow:none;color:var(--muted);font-weight:600;min-height:44px}
 .wide{width:100%}
+.trylink{display:block;text-align:center;color:var(--gold);font-weight:800;padding:8px 0;text-decoration:underline;text-underline-offset:4px}
 input[type=text]{width:100%;font-size:18px;padding:13px 14px;border-radius:14px;border:2px solid transparent;background:#fff;color:#1a0f3a}
 .codein{flex:1;direction:ltr;text-transform:uppercase;letter-spacing:3px;font-weight:800}
 

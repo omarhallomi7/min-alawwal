@@ -3,12 +3,14 @@
 const app = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const params = new URLSearchParams(location.search);
-const LOCAL = params.has('local');           // وضع تجربة على نفس الجهاز (بدون إنترنت)
+const DEMO = params.has('demo');             // وضع التجربة على تلفون واحد (صفحة trial.html)
+const LOCAL = params.has('local') || DEMO;   // اتصال داخلي على نفس الجهاز (بدون إنترنت)
 const PREFIX = 'min-alawwal-v1-';
 const store = {
-  get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
-  set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
-  del(k){ try { localStorage.removeItem(k); } catch {} },
+  key: k => (DEMO ? 'demo:' : '') + k,
+  get(k){ try { return JSON.parse(localStorage.getItem(store.key(k))); } catch { return null; } },
+  set(k,v){ try { localStorage.setItem(store.key(k), JSON.stringify(v)); } catch {} },
+  del(k){ try { localStorage.removeItem(store.key(k)); } catch {} },
 };
 const rid = n => { const s='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let r=''; for (const x of crypto.getRandomValues(new Uint32Array(n))) r += s[x % s.length]; return r; };
 const shuffle = a => { a = a.slice(); for (let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; };
@@ -31,9 +33,11 @@ const STREAK = 3, STREAK_BONUS = 5, GRACE = 1500;
 const firstLetter = t => (String(t).replace(/^ال/, '').match(/[\p{L}\p{N}]/u) || ['؟'])[0];
 
 // ============ أصوات ============
+let demoQuiet = false;
+if (DEMO) addEventListener('message', e => { if (e.origin === location.origin && e.data && typeof e.data.demoActive === 'boolean') demoQuiet = !e.data.demoActive; });
 let actx, muted = !!store.get('min-alawwal-mute');
 function beep(f = 660, d = .15, type = 'square', when = 0) {
-  if (muted) return;
+  if (muted || demoQuiet) return;
   try {
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state === 'suspended') actx.resume();
@@ -292,6 +296,7 @@ function home() {
         <p>افتح غرفة، خلي الشباب يمسحوا الباركود، اختار الفئات وابدأ.</p>
         <button id="newHost" class="wide">افتح لعبة جديدة</button>
         ${saved ? `<button id="resume" class="wide ghost">كمّل اللعبة السابقة (${esc(saved.code)})</button>` : ''}
+        <a class="trylink" href="trial.html">ما معك حدا هلأ؟ جرّب اللعبة لحالك على تلفون واحد ←</a>
       </div>
       <div class="card stack">
         <h2>أنا لاعب</h2>
@@ -338,7 +343,7 @@ function home() {
 // ============ الحكم ============
 function startHost(resume) {
   let S = resume || {
-    code: rid(4), phase: 'lobby', players: [], score: {}, cats: CATS.slice(), count: 10,
+    code: DEMO && params.get('code') ? params.get('code') : rid(4), phase: 'lobby', players: [], score: {}, cats: CATS.slice(), count: 10,
     qList: [], qi: 0, turn: null, revealed: {}, misses: 0, end: null, msg: '', ev: null, used: [],
   };
   // إعدادات وحالات جديدة (عشان الألعاب المحفوظة من النسخة القديمة)
@@ -348,7 +353,7 @@ function startHost(resume) {
   let status = 'wait', cdT = null, tT = null;
   const hist = [], lastReact = {};
   keepAwake.on = true; keepAwake();
-  history.replaceState(null, '', location.pathname + '?host=' + S.code + (LOCAL ? '&local=1' : ''));
+  history.replaceState(null, '', location.pathname + '?host=' + S.code + (DEMO ? '&demo=1' : LOCAL ? '&local=1' : ''));
   const net = hostNet(S.code, onMsg, st => { status = st; render(); });
 
   const P = pid => S.players.find(p => p.pid === pid);
@@ -658,7 +663,7 @@ function startHost(resume) {
 function startPlayer(code) {
   let pid = (LOCAL && params.get('pid')) || store.get('min-alawwal-pid');
   if (!pid) { pid = rid(12); store.set('min-alawwal-pid', pid); }
-  let name = (LOCAL && params.get('pid')) ? '' : (store.get('min-alawwal-name-' + code) || '');
+  let name = DEMO ? (params.get('name') || '').slice(0, 20) : (LOCAL && params.get('pid')) ? '' : (store.get('min-alawwal-name-' + code) || '');
   let S = null, status = 'wait', full = false, kicked = false, lastEv = 0, pressed = false, lastJoin = 0, lastReact = 0;
   keepAwake.on = true; keepAwake();
   const net = clientNet(code, pid, onMsg, st => { status = st; render(); }, () => ({ t: name ? 'join' : 'hello', name }));
@@ -674,6 +679,7 @@ function startPlayer(code) {
     if (m.t === 'react') { flyReact(m.e, m.i, String(m.name || '').slice(0, 20)); return; }
     if (m.t !== 'state') return;
     const prev = S; S = m.s; full = full && !me();
+    if (DEMO && parent !== window) try { parent.postMessage({ demo: 'p', pid, phase: S.phase, mine: S.turn === pid }, location.origin); } catch {}
     if (S.phase !== 'buzz') pressed = false;
     setTimer(S.tl, (S.set && S.set.timer || 15) * 1000);
     if (S.ev && S.ev.n !== lastEv) {
@@ -855,6 +861,8 @@ if (!LOCAL && typeof Peer === 'undefined') {
   startPlayer(params.get('room').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6));
 } else if (params.get('host')) {
   const saved = store.get('min-alawwal-host');
-  if (saved && saved.code === params.get('host')) startHost(saved); else home();
+  if (saved && saved.code === params.get('host')) startHost(saved); else if (DEMO) startHost(null); else home();
+} else if (DEMO) {
+  store.del('min-alawwal-host'); startHost(null);
 } else home();
 }
