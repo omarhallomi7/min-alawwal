@@ -144,6 +144,11 @@ function home() {
         <form id="joinForm" class="row"><input id="codeIn" type="text" maxlength="6" placeholder="مثلاً K7QX" autocomplete="off" style="flex:1;direction:ltr;text-transform:uppercase"><button>ادخل</button></form>
       </div>
     </div>
+    <div id="install" class="card install stack">
+      <h2>نزّل اللعبة على تلفونك</h2>
+      <p>بتصير إلها أيقونة على الشاشة الرئيسية وبتفتح زي التطبيق.</p>
+      <div id="installBody"></div>
+    </div>
     <div class="card" style="margin-top:16px">
       <h2 style="margin-bottom:8px">طريقة اللعب</h2>
       <ol class="rules">
@@ -155,6 +160,7 @@ function home() {
         <li>السؤال بيخلص لما تنحكى كل الأجوبة، أو لما التنين يغلطوا ورا بعض.</li>
       </ol>
     </div>`;
+  setupInstall();
   document.getElementById('newHost').onclick = () => { store.del('min-alawwal-host'); startHost(null); };
   const r = document.getElementById('resume'); if (r) r.onclick = () => startHost(saved);
   document.getElementById('joinForm').onsubmit = e => {
@@ -490,6 +496,30 @@ function startPlayer(code) {
       <input id="nameIn" type="text" maxlength="20" placeholder="اسمك أو اسم فريقك" value="${esc(last)}" autocomplete="nickname"><button class="wide">ادخل اللعبة</button></form>`;
   }
   render();
+}
+
+// ============ تنزيل التطبيق ============
+let installEvt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; setupInstall(); });
+addEventListener('appinstalled', () => { installEvt = null; setupInstall(); });
+function setupInstall() {
+  const box = document.getElementById('install'), body = document.getElementById('installBody');
+  if (!box) return;
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (standalone) { box.classList.remove('show'); return; }
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  box.classList.add('show');
+  if (installEvt) {
+    body.innerHTML = '<button id="installBtn" class="wide">نزّل التطبيق</button>';
+    document.getElementById('installBtn').onclick = async () => { const e = installEvt; installEvt = null; try { e.prompt(); await e.userChoice; } catch {} setupInstall(); };
+  } else if (ios) {
+    body.innerHTML = '<ol class="steps"><li>افتح الموقع بـ <b>سفاري</b>.</li><li>اكبس زر المشاركة (المربع مع السهم لفوق).</li><li>اختار <b>"إضافة إلى الشاشة الرئيسية"</b>.</li></ol>';
+  } else {
+    body.innerHTML = '<ol class="steps"><li>افتح الموقع بـ <b>كروم</b>.</li><li>اكبس على الثلاث نقاط فوق.</li><li>اختار <b>"تثبيت التطبيق"</b> أو "إضافة إلى الشاشة الرئيسية".</li></ol>';
+  }
+}
+if ('serviceWorker' in navigator && !LOCAL && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
 
 // ============ التشغيل ============
