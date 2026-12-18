@@ -17,12 +17,16 @@ html,body{margin:0;height:100%;background:var(--bg);color:#fff;font:15px/1.4 Cai
 .head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
 .head b{font-family:Lalezar,sans-serif;font-weight:400;font-size:20px;color:var(--gold)}
 .head a,.head button{color:#c4b8ff;font:inherit;font-size:13px;background:none;border:0;text-decoration:underline;cursor:pointer;padding:6px}
-.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.tabs{display:grid;grid-template-columns:repeat(var(--n,3),1fr);gap:6px}
+.tabs.many .tab{font-size:13px;min-height:42px;padding:0 2px}
+.modes{display:flex;gap:6px;margin-bottom:8px}
+.modes a{flex:1;text-align:center;padding:6px;border-radius:12px;border:1px solid var(--line);color:#c4b8ff;text-decoration:none;font-weight:800;font-size:13px}
+.modes a.on{background:#fff;color:#1a0f3a}
 .tab{position:relative;min-height:46px;border-radius:14px;border:2px solid transparent;font:800 16px Cairo,sans-serif;color:#fff;cursor:pointer;opacity:.55;transition:opacity .15s,transform .15s}
 .tab.on{opacity:1;border-color:#fff;transform:translateY(-1px)}
 .tab.ref{background:linear-gradient(#ffd866,var(--gold));color:#2a1200}
-.tab.p1{background:linear-gradient(150deg,#ff5a9a,var(--a))}
-.tab.p2{background:linear-gradient(150deg,#5fe0ff,var(--b));color:#05222e}
+.tab.t1{background:linear-gradient(150deg,#ff5a9a,var(--a))}
+.tab.t2{background:linear-gradient(150deg,#5fe0ff,var(--b));color:#05222e}
 .tab i{position:absolute;top:-8px;inset-inline-start:-6px;font-style:normal;font-size:12px;background:#fff;color:#1a0f3a;border-radius:99px;padding:1px 8px;display:none;box-shadow:0 2px 8px rgba(0,0,0,.4)}
 .tab i.show{display:block;animation:ping .8s ease-in-out infinite alternate}
 @keyframes ping{to{transform:scale(1.15)}}
@@ -36,28 +40,32 @@ iframe.on{visibility:visible}
 <body>
 <div class="bar" id="bar">
   <div class="head"><b>تجربة على تلفون واحد</b><span><button id="restart">ابدأ من جديد</button><a href="./">رجوع</a></span></div>
-  <div class="tabs" role="tablist">
-    <button class="tab ref on" role="tab" data-i="0" aria-selected="true">الحكم<i></i></button>
-    <button class="tab p1" role="tab" data-i="1" aria-selected="false">لاعب 1<i></i></button>
-    <button class="tab p2" role="tab" data-i="2" aria-selected="false">لاعب 2<i></i></button>
-  </div>
-  <p class="help" id="help">التلات شغالين مع بعض. تنقّل بين التبويبات وإلعب كل الأدوار: اختار الفئات من الحكم، وبعد العد التنازلي روح على لاعب واكبس.</p>
+  <div class="modes"><a href="?" id="m2">👤 لاعب ضد لاعب</a><a href="?n=4" id="m4">👥 فرق (4 لاعبين)</a></div>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <p class="help" id="help"></p>
 </div>
 <div class="stage" id="stage"></div>
 <script>
 {
   const code = 'T' + Math.random().toString(36).slice(2, 5).toUpperCase().replace(/[^A-Z0-9]/g, 'X');
-  const srcs = [
-    `index.html?demo=1&code=${code}`,
-    `index.html?demo=1&room=${code}&pid=demoP1&name=${encodeURIComponent('لاعب 1')}`,
-    `index.html?demo=1&room=${code}&pid=demoP2&name=${encodeURIComponent('لاعب 2')}`,
-  ];
+  const N = new URLSearchParams(location.search).get('n') === '4' ? 4 : 2;
+  document.getElementById(N === 4 ? 'm4' : 'm2').classList.add('on');
+  const names = Array.from({ length: N }, (_, i) => 'لاعب ' + (i + 1));
+  const srcs = [`index.html?demo=1&code=${code}${N === 4 ? '&mode=teams' : ''}`,
+    ...names.map((n, i) => `index.html?demo=1&room=${code}&pid=demoP${i + 1}&name=${encodeURIComponent(n)}`)];
+  const tabsEl = document.getElementById('tabs');
+  tabsEl.style.setProperty('--n', N + 1); tabsEl.classList.toggle('many', N > 2);
+  // اللاعبين بيتوزعوا على الفريقين بالدور: 1 و3 بالفريق الأول، 2 و4 بالثاني
+  tabsEl.innerHTML = `<button class="tab ref" role="tab" data-i="0">الحكم<i></i></button>` + names.map((n, i) => `<button class="tab t${i % 2 + 1}" role="tab" data-i="${i + 1}">${n}<i></i></button>`).join('');
+  document.getElementById('help').textContent = N === 4
+    ? 'فرق: لاعب 1 و3 فريق، و2 و4 الفريق الثاني. من الحكم اختار الفئات وابدأ، وبعد العد روح على أي لاعب واكبس. العلامة على التبويب بتقلك وين لازم تروح.'
+    : 'الكل شغالين مع بعض. تنقّل بين التبويبات وإلعب كل الأدوار: اختار الفئات من الحكم، وبعد العد التنازلي روح على لاعب واكبس.';
   const stage = document.getElementById('stage'), bar = document.getElementById('bar');
   const tabs = [...document.querySelectorAll('.tab')];
   const frames = srcs.map((src, i) => { const f = document.createElement('iframe'); f.title = tabs[i].firstChild.textContent; f.allow = 'autoplay; screen-wake-lock'; stage.appendChild(f); return f; });
-  // الحكم أول، واللاعبين بعد ما يجهز
   frames[0].src = srcs[0];
-  setTimeout(() => { frames[1].src = srcs[1]; frames[2].src = srcs[2]; }, 700);
+  // الحكم أول، واللاعبين بالترتيب عشان يتوزعوا صح على الفرق
+  srcs.slice(1).forEach((src, i) => setTimeout(() => { frames[i + 1].src = src; }, 700 + i * 350));
   let cur = 0;
   const fit = () => { stage.style.top = bar.offsetHeight + 'px'; };
   addEventListener('resize', fit); fit();
@@ -71,8 +79,9 @@ iframe.on{visibility:visible}
   // علامة على التبويب لما يكون في إشي لازم تعمله هناك
   addEventListener('message', e => {
     if (e.origin !== location.origin || !e.data || e.data.demo !== 'p') return;
-    const i = e.data.pid === 'demoP1' ? 1 : 2, badge = tabs[i].querySelector('i');
-    const txt = e.data.phase === 'buzz' ? 'اكبس!' : (e.data.phase === 'answer' && e.data.mine ? 'دوره' : '');
+    const i = +String(e.data.pid).replace('demoP', ''); if (!tabs[i]) return;
+    const badge = tabs[i].querySelector('i');
+    const txt = e.data.phase === 'buzz' ? 'اكبس!' : e.data.mine ? (e.data.phase === 'choose' ? 'قرّر' : 'دوره') : '';
     badge.textContent = txt; badge.classList.toggle('show', !!txt);
   });
   document.getElementById('restart').onclick = () => location.reload();

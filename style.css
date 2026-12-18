@@ -268,3 +268,18 @@ details summary{cursor:pointer;font-weight:800;color:var(--muted);min-height:32p
 .decide{display:flex;flex-direction:column;gap:4px;margin:10px 0;padding:10px 14px;border-radius:16px;background:rgba(255,200,61,.08);border:1px dashed rgba(255,200,61,.5);font-size:14px}
 .decide b{font-family:Lalezar,sans-serif;font-weight:400;font-size:28px;color:var(--red);text-align:center}
 .decide.up{border:2px solid var(--red);background:rgba(255,49,80,.14);animation:beat 1.2s ease-in-out infinite}
+/* وضع الفرق */
+.sc .mem{font-size:11px;font-weight:600;opacity:.85;margin-top:2px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.bank{display:flex;align-items:center;justify-content:center;gap:12px;margin:10px 0;padding:8px 14px;border-radius:16px;background:rgba(0,0,0,.3);border:2px solid var(--gold);font-weight:800}
+.bank b{font-family:Lalezar,sans-serif;font-weight:400;font-size:34px;line-height:1;color:var(--gold)}
+.strikes{display:flex;gap:6px}
+.strikes i{font-style:normal;font-family:Lalezar,sans-serif;font-size:26px;width:38px;height:38px;display:grid;place-items:center;border-radius:10px;border:2px solid rgba(255,255,255,.25);color:rgba(255,255,255,.25)}
+.strikes i.on{background:var(--red);border-color:#fff;color:#fff;animation:pop .35s}
+.stagetag{text-align:center;font-family:Lalezar,sans-serif;font-size:24px;color:var(--gold);margin-top:10px}
+.tcols{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tcol .slot{min-height:46px;padding:6px 8px;gap:4px;font-size:14px}
+.tcol .slot .grow{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.thead{display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:12px;font-weight:800}
+.thead.p0{background:rgba(255,46,126,.25);border:2px solid var(--a)}
+.thead.p1{background:rgba(22,200,245,.2);border:2px solid var(--b)}
+.thead.center{justify-content:center}

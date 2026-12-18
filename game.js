@@ -33,6 +33,7 @@ const STREAK = 3, STREAK_BONUS = 5;
 // لما يخلص الوقت ما ينتقل الدور لحاله — الحكم هو اللي بيقرر
 const DEF_TIMER = 30;
 const TIMER_OPTS = [[0, 'بدون'], [20, '20'], [30, '30 ثانية'], [45, '45'], [60, '60']];
+const MAX_PLAYERS = 12, STRIKES = 3;
 const firstLetter = t => (String(t).replace(/^ال/, '').match(/[\p{L}\p{N}]/u) || ['؟'])[0];
 
 // ============ أصوات ============
@@ -115,12 +116,20 @@ function scoreBoard(G, me) {
     lastPts[p.pid] = v;
     const st = (G.streak || {})[p.pid] || 0, dbl = (G.dbl || {})[p.pid];
     const badges = `${dbl ? '<span class="bdg x2">×2</span>' : ''}${st >= 2 ? `<span class="bdg fire">🔥${st}</span>` : ''}`;
+    const team = G.mode === 'teams';
     return `<div class="sc p${i} ${G.turn === p.pid ? 'turn' : ''}">
-      <div class="who"><div class="nm">${esc(p.name)}</div><div class="sub">${p.pid === me ? 'إنت' : (p.online === false ? 'مش متصل' : '')}${badges}</div></div>
+      <div class="who"><div class="nm">${esc(p.name)}</div><div class="sub">${p.pid === me ? (team ? 'فريقك' : 'إنت') : (p.online === false ? 'مش متصل' : '')}${badges}</div>${team && p.sub ? `<div class="mem">${esc(p.sub)}</div>` : ''}</div>
       <div class="pt ${up ? 'pop' : ''}">${v}${up ? `<span class="plus">+${v - old}</span>` : ''}</div></div>`;
   };
   return `<div class="scores">${card(0)}<div class="vs">VS</div>${card(1)}</div>`;
 }
+// بنك السؤال والأخطاء (وضع الفرق)
+function bankHtml(mode, bank, stage, strikes) {
+  if (mode !== 'teams' || !stage) return '';
+  const xs = stage === 'play' || stage === 'steal' ? `<span class="strikes" aria-label="أخطاء ${strikes || 0} من ${STRIKES}">${Array.from({ length: STRIKES }, (_, i) => `<i class="${i < (strikes || 0) ? 'on' : ''}">✗</i>`).join('')}</span>` : '';
+  return `<div class="bank"><span>بنك السؤال</span><b>${bank || 0}</b>${xs}</div>`;
+}
+const STAGE_TXT = { face1: '⚔️ المواجهة', face2: '⚔️ المواجهة — فرصة الفريق الثاني', steal: '🦹 فرصة السرقة!' };
 // الأجوبة اللي انكشفت جديد بتنقلب
 const seen = new Set();
 const flipCls = key => seen.has(key) ? '' : (seen.add(key), 'flip');
@@ -278,7 +287,7 @@ const joinUrl = code => location.origin + location.pathname + '?room=' + code + 
 // نقاط الجواب مع السؤال الذهبي
 const ptsOf = (p, golden) => golden ? p * 2 : p;
 const qcard = (cat, q, qi, total, golden, extra = '') => `<div class="qcard ${golden ? 'golden' : ''}">
-  <div class="qhead"><span class="catb">${golden ? '⭐ السؤال الذهبي' : esc(cat)}</span><span>سؤال ${qi + 1} من ${total}${extra}</span></div>
+  <div class="qhead"><span class="catb">${golden ? '⭐ مضاعِف ×2' : esc(cat)}</span><span>سؤال ${qi + 1} من ${total}${extra}</span></div>
   <div class="prog"><i style="width:${(qi + 1) / total * 100}%"></i></div>
   ${golden ? '<div class="gnote">النقاط مضاعفة بهالسؤال!</div>' : ''}
   <div class="qtext">${esc(q)}</div></div>`;
@@ -323,7 +332,8 @@ function home() {
         <li>إذا جوابك هو <b>الأعلى بالترتيب من اللي لسا ما انحكوا</b> بتكمل. إذا صح بس مش الأعلى، بتاخد نقاطه والدور بيروح للتاني.</li>
         <li>النقاط حسب الترتيب، و<b>${STREAK} أجوبة "أعلى" ورا بعض</b> = ${STREAK_BONUS} نقاط بونص 🔥</li>
         <li>كل لاعب معه 3 جوكرات مرة وحدة: <b>دبل</b> (نقاط جوابك الجاي ×2)، <b>مرّر</b> (بتمرر الدور بدون ما تخسر)، و<b>تلميح</b> (أول حرف من الجواب الأعلى).</li>
-        <li>آخر سؤال هو <b>السؤال الذهبي</b>: نقاطه مضاعفة!</li>
+        <li><b>المضاعِف ⭐</b>: آخر 3 أسئلة نقاطها ×2، فالنتيجة بتنقلب بآخر اللعبة!</li>
+        <li><b>وضع الفرق 👥</b>: كل واحد بيدخل من تلفونه وبيختار فريقه. لاعب من كل فريق بيكبس (المواجهة)، والفريق الفايز بيقرر <b>يلعب أو يمرّر</b>. الفريق بيجاوب بالدور، وكل جواب صح بيروح للبنك. <b>3 أخطاء</b> = الفريق الثاني عنده فرصة وحدة <b>يسرق البنك</b> كله!</li>
         <li>السؤال بيخلص لما تنحكى كل الأجوبة، أو لما التنين يغلطوا ورا بعض.</li>
       </ol>
     </div>`;
@@ -352,6 +362,8 @@ function startHost(resume) {
   // إعدادات وحالات جديدة (عشان الألعاب المحفوظة من النسخة القديمة)
   S.set = S.set || { timer: DEF_TIMER, jokers: true, golden: true };
   S.jok = S.jok || {}; S.dbl = S.dbl || {}; S.streak = S.streak || {}; S.hint = S.hint || null;
+  S.set.mode = S.set.mode || (DEMO && params.get('mode') === 'teams' ? 'teams' : 'classic');
+  S.teamNames = S.teamNames || [null, null]; S.rot = S.rot || {};
   if (S.phase === 'count') S.phase = 'ready';
   let status = 'wait', cdT = null, tT = null;
   const hist = [], lastReact = {};
@@ -359,18 +371,49 @@ function startHost(resume) {
   history.replaceState(null, '', location.pathname + '?host=' + S.code + (DEMO ? '&demo=1' : LOCAL ? '&local=1' : ''));
   const net = hostNet(S.code, onMsg, st => { status = st; render(); });
 
+  // "الطرف" = لاعب (لاعب ضد لاعب) أو فريق (T0 / T1) — النقاط والدور والجوكرات كلها حسب الطرف
+  const TEAM = () => S.set.mode === 'teams';
   const P = pid => S.players.find(p => p.pid === pid);
-  const idx = pid => S.players.findIndex(p => p.pid === pid);
-  const other = pid => (S.players.find(p => p.pid !== pid) || {}).pid || null;
-  const nm = pid => (P(pid) || {}).name || '؟';
+  const mem = t => S.players.filter(p => p.team === t);
+  const tName = t => S.teamNames[t] || ['الوردي', 'الأزرق'][t];
+  const sides = () => TEAM()
+    ? [0, 1].map(t => ({ pid: 'T' + t, name: tName(t), online: mem(t).some(p => p.online !== false), sub: mem(t).map(p => p.name).join('، ') }))
+    : S.players.slice(0, 2).map(p => ({ pid: p.pid, name: p.name, online: p.online }));
+  const sideOf = pid => { const p = P(pid); return !p ? null : TEAM() ? 'T' + p.team : pid; };
+  const idx = side => sides().findIndex(x => x.pid === side);
+  const other = side => (sides().find(x => x.pid !== side) || {}).pid || null;
+  const nm = side => (sides().find(x => x.pid === side) || P(side) || {}).name || '؟';
+  const pname = pid => (P(pid) || {}).name || '؟';
+  const canPlay = () => TEAM() ? mem(0).length > 0 && mem(1).length > 0 : S.players.length === 2;
   const Q = () => BANK[S.qList[S.qi]];
-  const golden = () => S.set.golden && S.qList.length > 1 && S.qi === S.qList.length - 1;
+  // المضاعِف: آخر 3 أسئلة (أو 2 بلعبة قصيرة) نقاطها ×2
+  const mulN = () => S.qList.length >= 10 ? 3 : S.qList.length >= 5 ? 2 : 1;
+  const golden = () => S.set.golden && S.qList.length > 1 && S.qi >= S.qList.length - mulN();
   const topIdx = () => { const q = Q(); let best = -1; q.a.forEach((x, j) => { if (S.revealed[j] == null && (best < 0 || x.r < q.a[best].r)) best = j; }); return best; };
 
   // الدور والمؤقت
   function setTurn(pid) {
     S.turn = pid; S.paused = false; S.timeup = false;
     S.deadline = pid && S.set.timer ? Date.now() + S.set.timer * 1000 : null;
+  }
+  function turnTo(side, who) { setTurn(side); S.who = who || null; }
+  // الدور بيلف على أعضاء الفريق واحد ورا الثاني
+  function nextWho(side) {
+    const list = mem(+side.slice(1));
+    if (!list.length) return turnTo(side, null);
+    S.rot[side] = ((S.rot[side] ?? -1) + 1) % list.length;
+    turnTo(side, list[S.rot[side]].pid);
+  }
+  function resetQ() { S.bank = 0; S.strikes = 0; S.stage = null; S.face = null; S.control = null; S.who = null; }
+  function faceWin(side, msg) {
+    S.phase = 'choose'; S.turn = side; S.who = null; S.deadline = null; S.paused = false; S.timeup = false; S.stage = null;
+    S.msg = `${msg} — ${nm(side)} ربحوا المواجهة: بتلعبوا ولا بتمرّروا؟`;
+  }
+  function award(side, msg) {
+    const b = S.bank || 0;
+    if (side) S.score[side] = (S.score[side] || 0) + b;
+    S.msg = side ? `${msg} — ${nm(side)} أخدوا البنك (+${b})` : msg;
+    S.phase = 'reveal'; S.end = 'all'; turnTo(null); S.hint = null; S.stage = null;
   }
   function armTimer() {
     clearTimeout(tT);
@@ -384,10 +427,11 @@ function startHost(resume) {
   }
 
   function pub() {
-    const q = ['ready', 'count', 'buzz', 'answer', 'reveal'].includes(S.phase) ? Q() : null, g = q && golden();
+    const q = ['ready', 'count', 'buzz', 'answer', 'choose', 'reveal'].includes(S.phase) ? Q() : null, g = q && golden();
     return {
       code: S.code, phase: S.phase, qi: S.qi, total: S.qList.length, turn: S.turn, misses: S.misses, end: S.end, msg: S.msg, ev: S.ev,
-      players: S.players.map(p => ({ pid: p.pid, name: p.name, online: p.online })), score: S.score,
+      players: sides(), members: S.players.map(p => ({ pid: p.pid, name: p.name, online: p.online, team: p.team })), score: S.score,
+      mode: S.set.mode, stage: S.stage || null, who: S.who || null, bank: S.bank || 0, strikes: S.strikes || 0,
       set: S.set, jok: S.jok, dbl: S.dbl, streak: S.streak, golden: g, paused: !!S.paused, timeup: !!S.timeup,
       tl: S.phase === 'answer' && S.deadline ? S.deadline - Date.now() : null,
       q: q && { cat: q.cat, q: q.q, slots: q.a.map((x, i) => (S.revealed[i] != null || S.phase === 'reveal')
@@ -404,7 +448,7 @@ function startHost(resume) {
   }
   function act(fn, ev) {
     hist.push(JSON.stringify(S)); if (hist.length > 80) hist.shift();
-    fn(); commit(ev);
+    fn(); commit(typeof ev === 'function' ? ev() : ev);
   }
   function undo() {
     if (!hist.length) return;
@@ -421,21 +465,35 @@ function startHost(resume) {
       const name = String(m.name || '').trim().slice(0, 20);
       if (p) { p.online = true; if (name) p.name = name; }
       else if (m.t === 'join' && name) {
-        if (S.players.length < 2) { S.players.push({ pid, name, online: true }); S.score[pid] = S.score[pid] || 0; sfx.hit(); }
-        else net.send(pid, { t: 'full' });
+        if (S.players.length < MAX_PLAYERS && (S.phase === 'lobby' || TEAM())) {
+          S.players.push({ pid, name, online: true, team: mem(0).length <= mem(1).length ? 0 : 1 });
+          if (!TEAM()) S.score[pid] = S.score[pid] || 0;
+          sfx.hit();
+        } else net.send(pid, { t: 'full' });
       }
       commit();
       net.send(pid, { t: 'state', s: pub() });
     } else if (m.t === 'leave') {
       if (p) { p.online = false; commit(); }
     } else if (m.t === 'buzz') {
-      if (S.phase === 'buzz' && p) { act(() => { setTurn(pid); S.phase = 'answer'; S.misses = 0; S.msg = `${p.name} كبس الأول!`; }, 'buzz'); sfx.buzz(); }
+      if (S.phase === 'buzz' && p) {
+        act(() => {
+          const side = sideOf(pid); S.phase = 'answer'; S.misses = 0;
+          if (TEAM()) { turnTo(side, pid); S.stage = 'face1'; S.msg = `${p.name} (${nm(side)}) كبس الأول! جواب أعلى بالترتيب بيربح المواجهة`; }
+          else { setTurn(pid); S.msg = `${p.name} كبس الأول!`; }
+        }, 'buzz');
+        sfx.buzz();
+      }
     } else if (m.t === 'joker') {
-      if (p && S.turn === pid) A.joker(m.k);
+      if (p && S.turn === sideOf(pid)) A.joker(m.k);
+    } else if (m.t === 'choose') {
+      if (p && S.phase === 'choose' && S.turn === sideOf(pid)) A.choose(m.v);
+    } else if (m.t === 'team') {
+      if (p && S.phase === 'lobby' && TEAM()) { p.team = m.v === 1 ? 1 : 0; commit(); }
     } else if (m.t === 'react') {
       if (!REACTS.includes(m.e)) return;
       const now = Date.now(); if (now - (lastReact[pid] || 0) < 700) return; lastReact[pid] = now;
-      const i = idx(pid), name = p ? p.name : '';
+      const i = idx(sideOf(pid)), name = p ? p.name : '';
       net.broadcast({ t: 'react', e: m.e, i, name }); flyReact(m.e, i, name);
     }
   }
@@ -447,25 +505,41 @@ function startHost(resume) {
     count(n){ S.count = n; commit(); },
     timer(n){ S.set.timer = n; commit(); },
     tog(k){ if (k === 'jokers' || k === 'golden') { S.set[k] = !S.set[k]; commit(); } },
-    remove(pid){ S.players = S.players.filter(p => p.pid !== pid); delete S.score[pid]; net.send(pid, { t: 'kicked' }); commit(); },
+    remove(pid){ S.players = S.players.filter(p => p.pid !== pid); if (!TEAM()) delete S.score[pid]; net.send(pid, { t: 'kicked' }); commit(); },
+    mode(v){
+      S.set.mode = v === 'teams' ? 'teams' : 'classic';
+      S.players.forEach(p => { if (p.team !== 0 && p.team !== 1) p.team = mem(0).length <= mem(1).length ? 0 : 1; });
+      commit();
+    },
+    move(pid){ const p = P(pid); if (p) { p.team = p.team === 1 ? 0 : 1; commit(); } },
+    tname(t){ t = +t; const n = prompt('اسم الفريق:', tName(t)); if (n != null) { S.teamNames[t] = n.trim().slice(0, 20) || null; commit(); } },
     start(){
       const pool = shuffle(BANK.filter(q => S.cats.includes(q.cat)));
       const fresh = pool.filter(q => !S.used.includes(q.id));
       const pick = (fresh.length >= S.count ? fresh : [...fresh, ...pool.filter(q => S.used.includes(q.id))]).slice(0, S.count);
-      if (!pick.length) return;
+      if (!pick.length || !canPlay()) return;
       act(() => {
         S.gid = rid(10);
         S.qList = pick.map(q => q.id); S.used = [...new Set([...S.used, ...S.qList])];
         S.qi = 0; S.phase = 'ready'; S.revealed = {}; setTurn(null); S.misses = 0; S.end = null; S.msg = ''; S.hint = null;
-        S.dbl = {}; S.streak = {}; S.jok = {};
-        S.players.forEach(p => { S.score[p.pid] = 0; S.jok[p.pid] = S.set.jokers ? { dbl: 1, pass: 1, hint: 1 } : {}; });
+        S.dbl = {}; S.streak = {}; S.jok = {}; S.score = {}; S.rot = {}; resetQ();
+        sides().forEach(x => { S.score[x.pid] = 0; S.jok[x.pid] = S.set.jokers ? { dbl: 1, pass: 1, hint: 1 } : {}; });
       }, 'start');
     },
     open(){
-      act(() => { S.phase = 'count'; S.msg = ''; }, 'count');
+      act(() => { S.phase = 'count'; S.msg = ''; S.stage = null; S.face = null; }, 'count');
       clearTimeout(cdT); cdT = setTimeout(() => { if (S.phase === 'count') { S.phase = 'buzz'; commit('open'); beep(990, .25, 'square'); } }, 3000);
     },
-    give(pid){ act(() => { S.phase = 'answer'; setTurn(pid); S.misses = 0; S.msg = `الحكم أعطى الدور لـ ${nm(pid)}`; }, 'buzz'); },
+    give(side){ act(() => { S.phase = 'answer'; turnTo(side, null); S.stage = TEAM() ? 'face1' : null; S.misses = 0; S.msg = `الحكم أعطى الدور لـ ${nm(side)}`; }, 'buzz'); },
+    choose(v){
+      if (S.phase !== 'choose') return;
+      act(() => {
+        const c = v === 'pass' ? other(S.turn) : S.turn;
+        S.control = c; S.stage = 'play'; S.strikes = 0; S.phase = 'answer'; nextWho(c);
+        S.msg = `${v === 'pass' ? `${nm(other(c))} مرّروها — ` : ''}${nm(c)} بيلعبوا! أول واحد بيجاوب: ${pname(S.who)}`;
+      }, 'buzz');
+      sfx.buzz();
+    },
     swap(){
       const inGame = new Set(S.qList);
       const alt = shuffle(BANK.filter(q => S.cats.includes(q.cat) && !inGame.has(q.id)));
@@ -473,6 +547,7 @@ function startHost(resume) {
       act(() => { S.qList[S.qi] = alt[0].id; S.used = [...new Set([...S.used, alt[0].id])]; S.msg = 'تبدّل السؤال'; S.hint = null; }, 'swap');
     },
     pick(i){
+      if (TEAM()) return teamPick(i);
       const q = Q(); if (!S.turn || S.revealed[i] != null) return;
       const top = Math.min(...q.a.filter((x, j) => S.revealed[j] == null).map(x => x.r));
       const a = q.a[i], who = S.turn, isTop = a.r === top;
@@ -502,6 +577,7 @@ function startHost(resume) {
     },
     wrong(why){
       if (!S.turn) return;
+      if (TEAM()) return teamWrong(why);
       const who = S.turn, late = why === 'timeout' || S.timeup;
       act(() => {
         S.misses++; S.dbl[who] = false; S.streak[who] = 0;
@@ -514,6 +590,7 @@ function startHost(resume) {
     joker(k){
       const who = S.turn; if (!who || S.phase !== 'answer' || !JOKERS[k]) return;
       const left = S.jok[who] || {}; if (!left[k]) return;
+      if (k === 'pass' && TEAM()) return;
       if (k === 'dbl' && S.dbl[who]) return;
       const ti = topIdx(); if (k === 'hint' && ti < 0) return;
       act(() => {
@@ -531,22 +608,70 @@ function startHost(resume) {
       else { S.paused = true; S.deadline = null; S.msg = 'الحكم وقّف الوقت'; }
       commit();
     },
-    endq(){ act(() => { S.phase = 'reveal'; S.end = 'ref'; setTurn(null); S.hint = null; S.msg = 'الحكم أنهى السؤال'; }, 'end'); },
+    endq(){ act(() => { if (TEAM() && S.control) award(S.control, 'الحكم أنهى السؤال'); else { S.phase = 'reveal'; S.end = 'ref'; setTurn(null); S.hint = null; S.stage = null; S.msg = 'الحكم أنهى السؤال'; } }, 'end'); },
     next(){
       act(() => {
-        S.qi++; S.revealed = {}; setTurn(null); S.misses = 0; S.end = null; S.msg = ''; S.hint = null;
+        S.qi++; S.revealed = {}; setTurn(null); S.misses = 0; S.end = null; S.msg = ''; S.hint = null; resetQ();
         S.phase = S.qi >= S.qList.length ? 'over' : 'ready';
-        if (S.phase === 'ready' && golden()) S.msg = '⭐ هاد السؤال الذهبي — نقاطه مضاعفة!';
+        if (S.phase === 'ready' && golden()) S.msg = S.qi === S.qList.length - mulN() ? `⭐ بلشت جولات المضاعِف — آخر ${mulN()} أسئلة نقاطها ×2!` : '⭐ مضاعِف — نقاط هالسؤال ×2!';
       }, S.qi + 1 >= S.qList.length ? 'over' : 'next');
-      if (S.phase === 'over') { hallSave(S.gid, S.players, S.score); sfx.end(); confetti(220); }
+      if (S.phase === 'over') { hallSave(S.gid, sides(), S.score); sfx.end(); confetti(220); }
     },
-    again(){ act(() => { S.phase = 'lobby'; S.qList = []; S.qi = 0; S.msg = ''; S.players.forEach(p => S.score[p.pid] = 0); S.dbl = {}; S.streak = {}; S.jok = {}; }, 'lobby'); },
+    again(){ act(() => { S.phase = 'lobby'; S.qList = []; S.qi = 0; S.msg = ''; S.score = {}; sides().forEach(x => S.score[x.pid] = 0); S.dbl = {}; S.streak = {}; S.jok = {}; resetQ(); }, 'lobby'); },
     undo,
     react(e){ if (!REACTS.includes(e)) return; net.broadcast({ t: 'react', e, i: -1, name: 'الحكم' }); flyReact(e, -1, 'الحكم'); },
     copy(){ const u = joinUrl(S.code); try { navigator.clipboard.writeText(u).then(() => flash('انتسخ اللينك'), () => flash('انسخه يدوياً')); } catch { flash('انسخه يدوياً'); } },
     share(){ const u = joinUrl(S.code); if (navigator.share) navigator.share({ title: 'مين الأول؟', text: 'ادخل على اللعبة', url: u }).catch(() => {}); else A.copy(); },
     quit(){ store.del('min-alawwal-host'); location.href = location.pathname + (LOCAL ? '?local=1' : ''); },
   };
+  // ---- وضع الفرق: المواجهة، العب أو مرّر، 3 أخطاء = سرقة ----
+  function teamPick(i) {
+    const q = Q(); if (S.phase !== 'answer' || !S.turn || S.revealed[i] != null) return;
+    const a = q.a[i], side = S.turn;
+    const top = Math.min(...q.a.filter((x, j) => S.revealed[j] == null).map(x => x.r)), isTop = a.r === top;
+    let ev = 'hit';
+    act(() => {
+      const pts = a.p * (S.dbl[side] ? 2 : 1) * (golden() ? 2 : 1);
+      const xs = S.dbl[side] ? ' بالدبل' : ''; S.dbl[side] = false;
+      S.revealed[i] = side; S.bank = (S.bank || 0) + pts;
+      if (S.hint && S.hint.i === i) S.hint = null;
+      const said = `"${a.t}" صح (+${pts}${xs})`;
+      const done = q.a.every((x, j) => S.revealed[j] != null);
+      if (S.stage === 'steal') { ev = 'fire'; return award(side, `🦹 ${said} — السرقة زبطت!`); }
+      if (done) { ev = 'end'; return award(S.stage === 'play' ? S.control : side, `${said} — وانحكت كل الأجوبة!`); }
+      if (S.stage === 'face1') {
+        if (isTop) faceWin(side, `${said} وهو الأعلى`);
+        else { S.face = { first: side, beat: a.r }; S.stage = 'face2'; turnTo(other(side), null); ev = 'pass'; S.msg = `${said} بس مش الأعلى — ${nm(S.turn)}: جاوبوا أعلى منه بتاخدوا المواجهة`; }
+      } else if (S.stage === 'face2') {
+        if (a.r < S.face.beat) faceWin(side, `${said} وأعلى`);
+        else { ev = 'pass'; faceWin(S.face.first, `${said} بس مش أعلى من جواب ${nm(S.face.first)}`); }
+      } else { nextWho(side); S.msg = `${said} — كمّلوا! الجاي: ${pname(S.who)}`; }
+    }, () => ev);
+    sfx[ev]();
+    if (ev === 'end') confetti(90); else if (ev === 'fire') confetti(160); else if (isTop) confetti(40);
+  }
+  function teamWrong(why) {
+    const side = S.turn, late = why === 'timeout' || S.timeup;
+    let ev = late ? 'timeout' : 'miss';
+    act(() => {
+      S.dbl[side] = false;
+      const who = S.who ? pname(S.who) : nm(side);
+      const what = late ? `خلص الوقت على ${who}` : `${who} غلط`;
+      if (S.stage === 'face1') {
+        S.face = { first: null, beat: 999 }; S.stage = 'face2'; turnTo(other(side), null);
+        S.msg = `${what} — فرصة لـ ${nm(S.turn)}: أي جواب صح بيربّحهم المواجهة`;
+      } else if (S.stage === 'face2') {
+        if (S.face && S.face.first) faceWin(S.face.first, what);
+        else { S.phase = 'ready'; S.stage = null; S.face = null; turnTo(null); S.msg = `${what} كمان — التنين غلطوا! افتح الكبسة من جديد`; }
+      } else if (S.stage === 'play') {
+        S.strikes = (S.strikes || 0) + 1;
+        if (S.strikes >= STRIKES) { S.stage = 'steal'; turnTo(other(side), null); S.msg = `${what} — ${STRIKES} أخطاء! ${nm(S.turn)} عندهم فرصة وحدة يسرقوا ${S.bank || 0} نقطة`; }
+        else { nextWho(side); S.msg = `${what} (${S.strikes}/${STRIKES}) — الجاي: ${pname(S.who)}`; }
+      } else if (S.stage === 'steal') { ev = 'end'; award(S.control, `${what} — ما زبطت السرقة!`); }
+    }, () => ev);
+    sfx.miss();
+  }
+
   let flashT; function flash(t){ const el = document.getElementById('flash'); if (el) { el.textContent = t; clearTimeout(flashT); flashT = setTimeout(() => el.textContent = '', 2000); } }
 
   const NUM = ['count', 'pick', 'timer'];
@@ -556,11 +681,12 @@ function startHost(resume) {
     if (fn) fn(b.dataset.v != null ? (NUM.includes(k) ? +b.dataset.v : b.dataset.v) : undefined);
   };
 
-  const scores = () => scoreBoard(S, null);
+  const scores = () => scoreBoard({ ...S, players: sides(), mode: S.set.mode }, null);
+  const bank = () => bankHtml(S.set.mode, S.bank, S.stage, S.strikes);
   const jokerRow = (pid, attr) => {
     if (!S.set.jokers || !pid) return '';
     const left = S.jok[pid] || {};
-    return `<div class="jokers">${Object.entries(JOKERS).map(([k, label]) =>
+    return `<div class="jokers">${Object.entries(JOKERS).filter(([k]) => !(k === 'pass' && TEAM())).map(([k, label]) =>
       `<button class="jk ${k}" ${attr}="${k}" ${left[k] && !(k === 'dbl' && S.dbl[pid]) ? '' : 'disabled'}>${label}</button>`).join('')}</div>`;
   };
 
@@ -569,7 +695,7 @@ function startHost(resume) {
     countdown(S.phase === 'count');
     if (S.phase === 'lobby') return renderLobby(bar);
     if (S.phase === 'over') return renderOver(bar);
-    const q = Q(), ready = S.players.length === 2, g = golden();
+    const q = Q(), ready = canPlay(), g = golden();
     setTimer(S.phase === 'answer' && S.deadline ? S.deadline - Date.now() : null, S.set.timer * 1000);
     const top = Math.min(...q.a.filter((x, j) => S.revealed[j] == null).map(x => x.r));
     const canPick = S.phase === 'answer';
@@ -589,7 +715,22 @@ function startHost(resume) {
       banner = cdHtml();
     } else if (S.phase === 'buzz') {
       banner = `<div class="msg live">الكبسة مفتوحة… مين الأسرع؟</div>`;
-      ctrl = S.players.map(p => `<button class="ghost" data-a="give" data-v="${esc(p.pid)}">أعطِ الدور لـ ${esc(p.name)}</button>`).join('') + `<button class="ghost" data-a="endq">ولا حدا كبس — أنهِ السؤال</button>`;
+      ctrl = sides().map(p => `<button class="ghost" data-a="give" data-v="${esc(p.pid)}">أعطِ الدور لـ ${esc(p.name)}</button>`).join('') + `<button class="ghost" data-a="endq">ولا حدا كبس — أنهِ السؤال</button>`;
+    } else if (S.phase === 'choose') {
+      banner = `<div class="turnbar p${idx(S.turn)}"><small>ربحوا المواجهة</small>${esc(nm(S.turn))}</div>${bank()}<p class="muted center">الفريق بيقرر من تلفوناتهم، أو إنت عنهم:</p>`;
+      ctrl = `<button class="hot" data-a="choose" data-v="play">بيلعبوا 💪</button><button class="ghost" data-a="choose" data-v="pass">بيمرّروها لـ ${esc(nm(other(S.turn)))} 👉</button>`;
+    } else if (S.phase === 'answer' && TEAM()) {
+      const st = S.stage, f = S.face || {};
+      const wl = st === 'face1' ? `غلط ✗ — فرصة لـ ${esc(nm(other(S.turn)))}`
+        : st === 'face2' ? (f.first ? `غلط ✗ — المواجهة لـ ${esc(nm(f.first))}` : 'غلط ✗ — كبسة من جديد')
+        : st === 'steal' ? `غلط ✗ — البنك لـ ${esc(nm(S.control))}`
+        : `غلط ✗ (خطأ ${(S.strikes || 0) + 1} من ${STRIKES})`;
+      banner = `${STAGE_TXT[st] ? `<div class="stagetag">${STAGE_TXT[st]}</div>` : ''}
+        <div class="turnbar p${idx(S.turn)}"><small>الدور لـ</small>${esc(nm(S.turn))}<small>${S.who ? `بيجاوب: ${esc(pname(S.who))}` : 'أي حدا من الفريق'}</small></div>
+        ${bank()}${S.set.timer ? timerHtml(S.paused) : ''}
+        ${S.set.jokers ? jokerRow(S.turn, 'data-a="joker" data-v') : ''}
+        <div class="decide${S.timeup ? ' up' : ''}">${S.timeup ? '<b>⏰ خلص الوقت!</b>' : ''}<span>✓ إذا جوابه صح ← اكبس عليه من القائمة تحت</span><span>✗ إذا غلط أو ما جاوب ← اكبس "غلط"</span></div>`;
+      ctrl = `<button class="bad" data-a="wrong">${wl}</button>${S.set.timer && !S.timeup ? `<button class="ghost" data-a="pause">${S.paused ? '▶ كمّل الوقت' : '⏸ وقّف الوقت'}</button>` : ''}${S.timeup ? '<button class="ghost" data-a="more">⏱ أعطيه وقت كمان</button>' : ''}<button class="ghost" data-a="endq">أنهِ السؤال</button>`;
     } else if (S.phase === 'answer') {
       const ti = idx(S.turn);
       banner = `<div class="turnbar p${ti}"><small>الدور لـ</small>${esc(nm(S.turn))}${S.dbl[S.turn] ? ' <span class="bdg x2">×2</span>' : ''}</div>
@@ -598,6 +739,7 @@ function startHost(resume) {
       banner += `<div class="decide${S.timeup ? ' up' : ''}">${S.timeup ? '<b>⏰ خلص الوقت!</b>' : ''}<span>الدور ما بينتقل إلا لما تقرر إنت:</span><span>✓ إذا جوابه صح ← اكبس عليه من القائمة تحت</span><span>✗ إذا غلط أو ما جاوب ← اكبس "غلط"</span></div>`;
       ctrl = `<button class="bad" data-a="wrong">${S.misses >= 1 ? 'غلط ✗ — خلص السؤال' : `غلط ✗ — انقل الدور لـ ${esc(nm(other(S.turn)))}`}</button>${S.set.timer && !S.timeup ? `<button class="ghost" data-a="pause">${S.paused ? '▶ كمّل الوقت' : '⏸ وقّف الوقت'}</button>` : ''}${S.timeup ? '<button class="ghost" data-a="more">⏱ أعطيه وقت كمان</button>' : ''}<button class="ghost" data-a="endq">أنهِ السؤال</button>`;
     } else if (S.phase === 'reveal') {
+      banner = bank() ;
       ctrl = `<button class="hot" data-a="next">${S.qi + 1 >= S.qList.length ? 'شوف النتيجة النهائية' : 'السؤال الجاي ←'}</button>`;
     }
     app.innerHTML = `${bar}${scores()}
@@ -606,7 +748,7 @@ function startHost(resume) {
       ${canPick ? '<p class="muted">اكبس على الجواب اللي انحكى:</p>' : ''}
       <ol class="board">${rows}</ol>
       <div class="controls">${ctrl}<button class="ghost" data-a="undo" ${hist.length ? '' : 'disabled'}>↶ تراجع</button></div>
-      ${ready ? '' : '<p class="err">في لاعب ناقص — الكبسة ما بتفتح إلا بوجود لاعبين.</p>'}
+      ${ready ? '' : `<p class="err">${TEAM() ? 'في فريق فاضي — لازم لاعب واحد على الأقل بكل فريق.' : 'في لاعب ناقص — الكبسة ما بتفتح إلا بوجود لاعبين.'}</p>`}
       ${reactBar('data-a="react" data-v')}`;
     document.body.classList.add('has-reacts');
   }
@@ -630,10 +772,18 @@ function startHost(resume) {
           <div id="flash" class="muted" aria-live="polite"></div>
         </div>
         <div class="card stack">
-          <h2>اللاعبين (${S.players.length}/2)</h2>
-          <div>${[0, 1].map(i => { const p = S.players[i]; return p
+          <h2>طريقة اللعب</h2>
+          <div class="count"><button class="chip ${TEAM() ? '' : 'on'}" data-a="mode" data-v="classic" aria-pressed="${!TEAM()}">👤 لاعب ضد لاعب</button><button class="chip ${TEAM() ? 'on' : ''}" data-a="mode" data-v="teams" aria-pressed="${TEAM()}">👥 فرق</button></div>
+          <p class="muted">${TEAM() ? 'فرق: مواجهة بالكبسة ← الفريق الفايز بيلعب أو بيمرّر ← كل الفريق بيجاوب بالدور ← 3 أخطاء والفريق الثاني بيسرق البنك.' : 'لاعبين، كل واحد لحاله. اللي بيقول الجواب الأعلى بيكمل.'}</p>
+          <h2>اللاعبين (${S.players.length})</h2>
+          ${TEAM() ? `<div class="tcols">${[0, 1].map(t => `<div class="tcol">
+              <div class="thead p${t}"><b class="grow">${esc(tName(t))}</b><button class="ghost small" data-a="tname" data-v="${t}" aria-label="غيّر اسم الفريق">✎</button></div>
+              ${mem(t).map(p => `<div class="slot p${t}"><span class="grow">${esc(p.name)}</span>${p.online ? '' : '<small>مش متصل</small>'}<button class="ghost small" data-a="move" data-v="${esc(p.pid)}" aria-label="انقله للفريق الثاني">⇄</button><button class="ghost small" data-a="remove" data-v="${esc(p.pid)}">شيل</button></div>`).join('') || '<div class="slot wait"><span class="dot"></span>ولا حدا لسا</div>'}
+            </div>`).join('')}</div>`
+          : `<div>${[0, 1].map(i => { const p = S.players[i]; return p
             ? `<div class="slot p${i}"><span class="dot"></span><span class="grow">${esc(p.name)}</span>${p.online ? '' : '<small class="muted">مش متصل</small>'}<button class="ghost small" data-a="remove" data-v="${esc(p.pid)}">شيل</button></div>`
-            : `<div class="slot wait"><span class="dot"></span>بانتظار لاعب ${i + 1}…</div>`; }).join('')}</div>
+            : `<div class="slot wait"><span class="dot"></span>بانتظار لاعب ${i + 1}…</div>`; }).join('')}
+            ${S.players.slice(2).map(p => `<div class="slot"><span class="dot"></span><span class="grow">${esc(p.name)}</span><button class="ghost small" data-a="remove" data-v="${esc(p.pid)}">شيل</button></div>`).join('')}</div>`}
           <h2>الفئات</h2>
           <div class="cats quick"><button class="chip" data-a="cats" data-v="all">الكل</button><button class="chip" data-a="cats" data-v="ball">⚽ كورة بس</button><button class="chip" data-a="cats" data-v="noball">بدون كورة</button><button class="chip" data-a="cats" data-v="none">ولا إشي</button></div>
           <div class="cats">${CATS.map(c => `<button class="chip ${S.cats.includes(c) ? 'on' : ''} ${FOOTBALL.includes(c) ? 'ball' : ''}" data-a="cat" data-v="${esc(c)}" aria-pressed="${S.cats.includes(c)}">${esc(c)} <small>(${counts[c]})</small></button>`).join('')}</div>
@@ -644,18 +794,18 @@ function startHost(resume) {
           <h2>إضافات</h2>
           <div class="count">
             <button class="chip ${S.set.jokers ? 'on' : ''}" data-a="tog" data-v="jokers" aria-pressed="${S.set.jokers}">الجوكرات</button>
-            <button class="chip ${S.set.golden ? 'on' : ''}" data-a="tog" data-v="golden" aria-pressed="${S.set.golden}">⭐ السؤال الذهبي</button>
+            <button class="chip ${S.set.golden ? 'on' : ''}" data-a="tog" data-v="golden" aria-pressed="${S.set.golden}">⭐ المضاعِف (آخر الأسئلة ×2)</button>
           </div>
           <p class="muted">متوفر ${avail} سؤال بالفئات اللي اخترتها${avail < S.count ? ` — رح تلعبوا ${avail} بس` : ''}.</p>
-          <button class="wide hot" data-a="start" ${S.players.length === 2 && avail ? '' : 'disabled'}>يلا نبلش!</button>
-          ${S.players.length < 2 ? '<p class="muted">لازم يدخل لاعبين عشان تبلش.</p>' : ''}
+          <button class="wide hot" data-a="start" ${canPlay() && avail ? '' : 'disabled'}>يلا نبلش!</button>
+          ${canPlay() ? '' : `<p class="muted">${TEAM() ? 'لازم يكون بكل فريق لاعب واحد على الأقل.' : S.players.length > 2 ? 'بوضع "لاعب ضد لاعب" لازم يكونوا 2 بس — شيل الزيادة أو اختار "فرق".' : 'لازم يدخل لاعبين عشان تبلش.'}</p>`}
           <button class="link-btn wide" data-a="quit">سكّر الغرفة</button>
         </div>
       </div>`;
   }
 
   function renderOver(bar) {
-    const [a, b] = S.players, sa = S.score[a?.pid] || 0, sb = S.score[b?.pid] || 0;
+    const [a, b] = sides(), sa = S.score[a?.pid] || 0, sb = S.score[b?.pid] || 0;
     const title = sa === sb ? 'تعادل!' : esc((sa > sb ? a : b).name);
     const king = hallTable().rows[0];
     app.innerHTML = `${bar}<div class="winner"><div class="trophy" aria-hidden="true"></div><p>${sa === sb ? 'ما حدا ربح' : 'الفايز'}</p><div class="big">${title}</div></div>${scores()}
@@ -677,9 +827,13 @@ function startPlayer(code) {
   keepAwake.on = true; keepAwake();
   const net = clientNet(code, pid, onMsg, st => { status = st; render(); }, () => ({ t: name ? 'join' : 'hello', name }));
 
-  const me = () => S && S.players.find(p => p.pid === pid);
+  const me = () => S && (S.members || S.players).find(p => p.pid === pid);
+  const TEAMS = () => !!S && S.mode === 'teams';
+  // الطرف تبعي: أنا (لاعب ضد لاعب) أو فريقي
+  const side = () => { const m = me(); return !m ? null : TEAMS() ? 'T' + m.team : pid; };
   const idx = id => S.players.findIndex(p => p.pid === id);
-  const nm = id => (S.players.find(p => p.pid === id) || {}).name || '؟';
+  const nm = id => (S.players.find(p => p.pid === id) || (S.members || []).find(p => p.pid === id) || {}).name || '؟';
+  const myTurn = () => !!S && ((S.phase === 'answer' && S.turn === side() && (!S.who || S.who === pid)) || (S.phase === 'choose' && S.turn === side()));
 
   function onMsg(m) {
     if (!m || typeof m !== 'object') return;
@@ -688,15 +842,15 @@ function startPlayer(code) {
     if (m.t === 'react') { flyReact(m.e, m.i, String(m.name || '').slice(0, 20)); return; }
     if (m.t !== 'state') return;
     const prev = S; S = m.s; full = full && !me();
-    if (DEMO && parent !== window) try { parent.postMessage({ demo: 'p', pid, phase: S.phase, mine: S.turn === pid }, location.origin); } catch {}
+    if (DEMO && parent !== window) try { parent.postMessage({ demo: 'p', pid, phase: S.phase, mine: myTurn() }, location.origin); } catch {}
     if (S.phase !== 'buzz') pressed = false;
     setTimer(S.tl, (S.set && S.set.timer || 15) * 1000);
     if (S.ev && S.ev.n !== lastEv) {
       if (lastEv) {
-        const k = S.ev.k, mine = S.turn === pid;
+        const k = S.ev.k, mine = S.turn === side();
         if (k === 'buzz') { mine ? (sfx.buzz(), vibrate(200)) : sfx.pass(); }
         else if (k === 'open') { beep(990, .25, 'square'); vibrate(120); }
-        else if (k === 'over') { sfx.end(); const w = winnerOf(); if (!w || w === pid) confetti(220); }
+        else if (k === 'over') { sfx.end(); const w = winnerOf(); if (!w || w === side()) confetti(220); }
         else if (SFX_FOR[k]) sfx[SFX_FOR[k]]();
         if (k === 'hit' && prev && prev.turn === S.turn) confetti(40);
         if (k === 'fire') confetti(120);
@@ -708,7 +862,7 @@ function startPlayer(code) {
     render();
   }
 
-  const scores = () => scoreBoard(S, pid);
+  const scores = () => scoreBoard(S, side());
   const winnerOf = () => { const [a, b] = S.players; if (!a || !b) return null; const sa = S.score[a.pid] || 0, sb = S.score[b.pid] || 0; return sa === sb ? null : (sa > sb ? a.pid : b.pid); };
 
   app.onsubmit = e => {
@@ -725,6 +879,9 @@ function startPlayer(code) {
   };
   app.onclick = e => {
     if (e.target.closest('#rename')) { name = ''; store.del('min-alawwal-name-' + code); render(); return; }
+    if (e.target.closest('#switchTeam')) { const m = me(); if (m) net.send({ t: 'team', v: m.team === 1 ? 0 : 1 }); return; }
+    const c = e.target.closest('[data-c]');
+    if (c && !c.disabled) { c.disabled = true; net.send({ t: 'choose', v: c.dataset.c }); return; }
     const j = e.target.closest('[data-j]');
     if (j && !j.disabled) { j.disabled = true; net.send({ t: 'joker', k: j.dataset.j }); return; }
     const r = e.target.closest('[data-r]');
@@ -747,13 +904,14 @@ function startPlayer(code) {
     }
     const rb = reactBar('data-r');
     if (S.phase === 'lobby') {
-      app.innerHTML = `${bar}<div class="card stack center"><div class="hero-buzz small" aria-hidden="true"><span>١</span></div><h2>إنت جوا يا ${esc(m.name)}!</h2><p>استنى الحكم يختار الفئات ويبلش. وبهالوقت نمّر على صاحبك من تحت 😄</p><button id="rename" class="ghost">غيّر اسمي</button></div><div class="gap">${scores()}</div>${rb}`;
+      const tm = TEAMS() ? `<div class="thead p${m.team} center"><b class="grow">إنت بـ ${esc(nm('T' + m.team))}</b></div><button id="switchTeam" class="ghost">انتقل لـ ${esc(nm('T' + (m.team === 1 ? 0 : 1)))} ⇄</button>` : '';
+      app.innerHTML = `${bar}<div class="card stack center"><div class="hero-buzz small" aria-hidden="true"><span>١</span></div><h2>إنت جوا يا ${esc(m.name)}!</h2>${tm}<p>استنى الحكم يختار الفئات ويبلش. وبهالوقت نمّر على ${TEAMS() ? 'الفريق الثاني' : 'صاحبك'} من تحت 😄</p><button id="rename" class="ghost">غيّر اسمي</button></div><div class="gap">${scores()}</div>${rb}`;
       return;
     }
     if (S.phase === 'over') {
       const [a, b] = S.players, sa = S.score[a.pid] || 0, sb = S.score[b?.pid] || 0;
       const w = sa === sb ? null : (sa > sb ? a : b);
-      const sub = !w ? 'ما حدا ربح' : (w.pid === pid ? 'مبروك! إنت الفايز' : 'الفايز');
+      const sub = !w ? 'ما حدا ربح' : (w.pid === side() ? (TEAMS() ? 'مبروك! فريقك فاز' : 'مبروك! إنت الفايز') : 'الفايز');
       app.innerHTML = `${bar}<div class="winner"><div class="trophy" aria-hidden="true"></div><p>${sub}</p><div class="big">${w ? esc(w.name) : 'تعادل!'}</div></div>${scores()}<p class="muted center">استنى الحكم يبلش لعبة جديدة.</p>${rb}`;
       return;
     }
@@ -762,13 +920,29 @@ function startPlayer(code) {
     if (S.phase === 'ready') mid = `<div class="buzzwrap"><button id="buzz" class="buzz" disabled>استعد</button></div><p class="center">الحكم عم يقرأ السؤال… الكبسة بتفتح بعد شوي</p>`;
     else if (S.phase === 'count') mid = cdHtml();
     else if (S.phase === 'buzz') mid = `<div class="buzzwrap"><button id="buzz" class="buzz ${pressed ? '' : 'live'}" ${pressed ? 'disabled' : ''}>${pressed ? 'كبست!' : 'اكبس!'}</button></div>`;
+    else if (S.phase === 'choose') {
+      const ours = S.turn === side();
+      mid = (ours ? `<div class="turnbar p${idx(S.turn)} mine"><small>ربحتوا المواجهة!</small>بتلعبوا ولا بتمرّروا؟</div><div class="row two"><button class="hot" data-c="play">نلعب 💪</button><button class="ghost" data-c="pass">نمرّرها 👉</button></div>`
+        : `<div class="turnbar p${idx(S.turn)}"><small>${esc(nm(S.turn))} ربحوا المواجهة</small>عم يقرروا يلعبوا ولا يمرّروا…</div>`) + bankHtml(S.mode, S.bank, 'face1', 0);
+    }
+    else if (S.phase === 'answer' && TEAMS()) {
+      const ours = S.turn === side(), meNow = ours && S.who === pid, any = ours && !S.who, left = (S.jok || {})[side()] || {}, ti = idx(S.turn);
+      mid = (STAGE_TXT[S.stage] ? `<div class="stagetag">${STAGE_TXT[S.stage]}</div>` : '')
+        + (meNow ? `<div class="turnbar p${ti} mine"><small>دورك!</small>احكي جوابك بصوت عالي</div>`
+          : any ? `<div class="turnbar p${ti} mine"><small>${S.stage === 'steal' ? 'فرصة السرقة لفريقك!' : 'دور فريقك'}</small>اتفقوا وحدا يحكي الجواب</div>`
+          : ours ? `<div class="turnbar p${ti}"><small>دور فريقك — بيجاوب</small>${esc(nm(S.who))}</div>`
+          : `<div class="turnbar p${ti}"><small>الدور لـ</small>${esc(nm(S.turn))}${S.who ? `<small>بيجاوب: ${esc(nm(S.who))}</small>` : ''}</div>`)
+        + bankHtml(S.mode, S.bank, S.stage, S.strikes)
+        + (S.timeup ? `<div class="decide up"><b>⏰ خلص الوقت!</b><span>${ours ? 'إذا حكيتوا الجواب، استنوا الحكم يقرر' : 'استنوا قرار الحكم'}</span></div>` : S.set && S.set.timer ? timerHtml(S.paused) : '')
+        + (ours && S.set && S.set.jokers ? `<div class="jokers">${Object.entries(JOKERS).filter(([k]) => k !== 'pass').map(([k, l]) => `<button class="jk ${k}" data-j="${k}" ${left[k] && !(k === 'dbl' && S.dbl[side()]) ? '' : 'disabled'}>${l}</button>`).join('')}</div>` : '');
+    }
     else if (S.phase === 'answer') {
       const mine = S.turn === pid, left = (S.jok || {})[pid] || {};
       mid = (mine ? `<div class="turnbar p${idx(S.turn)} mine"><small>دورك!</small>احكي جوابك بصوت عالي</div>` : `<div class="turnbar p${idx(S.turn)}"><small>الدور لـ</small>${esc(nm(S.turn))}</div>`)
         + (S.timeup ? `<div class="decide up"><b>⏰ خلص الوقت!</b><span>${mine ? 'إذا حكيت جوابك، استنى الحكم يقرر' : 'استنوا قرار الحكم'}</span></div>` : S.set && S.set.timer ? timerHtml(S.paused) : '')
         + (mine && S.set && S.set.jokers ? `<div class="jokers">${Object.entries(JOKERS).map(([k, l]) => `<button class="jk ${k}" data-j="${k}" ${left[k] && !(k === 'dbl' && S.dbl[pid]) ? '' : 'disabled'}>${l}</button>`).join('')}</div>` : '');
     }
-    const up = S.phase === 'answer'; // الدور والوقت فوق عشان يبينوا بدون سكرول
+    const up = S.phase === 'answer' || S.phase === 'choose'; // الدور والوقت فوق عشان يبينوا بدون سكرول
     app.innerHTML = `${bar}${scores()}
       ${up ? mid : ''}
       ${qcard(q.cat, q.q, S.qi, S.total, S.golden)}
