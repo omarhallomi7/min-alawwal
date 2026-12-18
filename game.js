@@ -41,6 +41,56 @@ const sfx = {
 };
 const vibrate = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch {} };
 
+// ============ مؤثرات ============
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function confetti(n = 140) {
+  if (calm()) return;
+  const c = document.createElement('canvas'); c.className = 'confetti'; document.body.appendChild(c);
+  const W = c.width = innerWidth, H = c.height = innerHeight, x = c.getContext('2d');
+  const cols = ['#ffc83d', '#ff2e7e', '#1ed6ff', '#ffffff', '#8b5cff'];
+  const ps = Array.from({ length: n }, () => ({ x: W / 2 + (Math.random() - .5) * W * .4, y: H * .4, vx: (Math.random() - .5) * 16, vy: -Math.random() * 16 - 5,
+    s: 7 + Math.random() * 7, r: Math.random() * 6, vr: (Math.random() - .5) * .35, c: cols[Math.random() * cols.length | 0] }));
+  let t = 0;
+  (function f() {
+    x.clearRect(0, 0, W, H);
+    for (const p of ps) { p.vy += .38; p.x += p.vx; p.y += p.vy; p.vx *= .99; p.r += p.vr;
+      x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.fillStyle = p.c; x.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); x.restore(); }
+    if (++t < 170) requestAnimationFrame(f); else c.remove();
+  })();
+}
+// أرقام النقاط: بتنفخ لما تزيد
+const lastPts = {};
+function scoreBoard(players, score, turn, me) {
+  const card = i => {
+    const p = players[i];
+    if (!p) return `<div class="sc empty"><span class="nm">بانتظار لاعب…</span></div>`;
+    const v = score[p.pid] || 0, old = lastPts[p.pid], up = old != null && v > old;
+    lastPts[p.pid] = v;
+    return `<div class="sc p${i} ${turn === p.pid ? 'turn' : ''}">
+      <div class="who"><div class="nm">${esc(p.name)}</div><div class="sub">${p.pid === me ? 'إنت' : (p.online === false ? 'مش متصل' : '')}</div></div>
+      <div class="pt ${up ? 'pop' : ''}">${v}${up ? `<span class="plus">+${v - old}</span>` : ''}</div></div>`;
+  };
+  return `<div class="scores">${card(0)}<div class="vs">VS</div>${card(1)}</div>`;
+}
+// الأجوبة اللي انكشفت جديد بتنقلب
+const seen = new Set();
+const flipCls = key => seen.has(key) ? '' : (seen.add(key), 'flip');
+// العد التنازلي قبل ما تفتح الكبسة
+let cdStart = 0, cdTimer = null, cdShown = 0;
+const cdNum = () => Math.max(1, 3 - Math.floor((Date.now() - cdStart) / 1000));
+function countdown(on) {
+  if (!on) { clearInterval(cdTimer); cdTimer = null; cdStart = 0; return; }
+  if (cdTimer) return;
+  cdStart = Date.now(); cdShown = 0;
+  const step = () => {
+    const n = cdNum(), el = document.getElementById('cd');
+    if (n !== cdShown) { cdShown = n; beep(520 + (3 - n) * 120, .14, 'square'); vibrate(60); }
+    if (el && el.textContent !== String(n)) { el.textContent = n; el.classList.remove('go'); void el.offsetWidth; el.classList.add('go'); }
+  };
+  step(); cdTimer = setInterval(step, 100);
+}
+const cdHtml = () => `<div class="cdwrap"><div id="cd" class="countdown go">${cdNum()}</div><p>استعدوا…</p></div>`;
+
 // ============ الاتصال ============
 // الحكم هو "السيرفر": كل الأجهزة بتتصل فيه مباشرة (WebRTC عبر PeerJS)
 function hostNet(code, onMsg, onStatus) {
@@ -119,7 +169,7 @@ function clientNet(code, pid, onMsg, onStatus, hello) {
 }
 
 const netLabel = s => ({ ok: ['ok', 'متصل'], wait: ['wait', 'عم يتصل…'], nohost: ['err', 'الحكم مش متصل'], err: ['err', 'مشكلة بالاتصال'] }[s] || ['wait', 'عم يتصل…']);
-const topBar = (status, extra = '') => { const [c, t] = netLabel(status); return `<div class="top"><div class="logo">مين الأول؟</div><div class="row">${extra}<span class="net ${c}">${t}</span></div></div>`; };
+const topBar = (status, extra = '') => { const [c, t] = netLabel(status); return `<div class="top"><div class="logo"><span class="mini-buzz">١</span>مين الأول؟</div><div class="row">${extra}<span class="net ${c}">${t}</span></div></div>`; };
 const joinUrl = code => location.origin + location.pathname + '?room=' + code + (LOCAL ? '&local=1' : '');
 
 // ============ الصفحة الرئيسية ============
@@ -127,6 +177,7 @@ function home() {
   const saved = store.get('min-alawwal-host');
   app.innerHTML = `
     <section class="hero">
+      <div class="hero-buzz" aria-hidden="true"><span>١</span></div>
       <h1>مين الأول؟</h1>
       <p>لعبة أسئلة ترتيب للقعدات: حكم وتنين بيتنافسوا، كل واحد من تلفونه.</p>
       <p class="muted">${BANK.length} سؤال بـ ${CATS.length} فئات</p>
@@ -136,13 +187,13 @@ function home() {
         <h2>أنا الحكم</h2>
         <p>افتح غرفة، خلي الشباب يمسحوا الباركود، اختار الفئات وابدأ.</p>
         <button id="newHost" class="wide">افتح لعبة جديدة</button>
-        ${saved ? `<button id="resume" class="wide ghost" style="background:var(--soft);color:var(--ink)">كمّل اللعبة السابقة (${esc(saved.code)})</button>` : ''}
+        ${saved ? `<button id="resume" class="wide ghost">كمّل اللعبة السابقة (${esc(saved.code)})</button>` : ''}
       </div>
       <div class="card stack">
         <h2>أنا لاعب</h2>
         <button id="scanBtn" class="wide">امسح باركود الحكم</button>
         <p>أو اكتب كود الغرفة:</p>
-        <form id="joinForm" class="row"><input id="codeIn" type="text" maxlength="6" placeholder="مثلاً K7QX" autocomplete="off" style="flex:1;direction:ltr;text-transform:uppercase"><button>ادخل</button></form>
+        <form id="joinForm" class="row"><input id="codeIn" type="text" maxlength="6" placeholder="مثلاً K7QX" autocomplete="off" class="codein"><button>ادخل</button></form>
       </div>
     </div>
     <div id="install" class="card install stack">
@@ -150,8 +201,8 @@ function home() {
       <p>بتصير إلها أيقونة على الشاشة الرئيسية وبتفتح زي التطبيق.</p>
       <div id="installBody"></div>
     </div>
-    <div class="card" style="margin-top:16px">
-      <h2 style="margin-bottom:8px">طريقة اللعب</h2>
+    <div class="card how">
+      <h2>طريقة اللعب</h2>
       <ol class="rules">
         <li>كل سؤال إله قائمة مرتبة (مثلاً أكبر 10 دول مساحة). القائمة بتبين بس عند الحكم.</li>
         <li>بعد ما الحكم يقرأ السؤال ويفتح الكبسة، اللي بيكبس أسرع بياخد الدور.</li>
@@ -178,7 +229,8 @@ function startHost(resume) {
     code: rid(4), phase: 'lobby', players: [], score: {}, cats: CATS.slice(), count: 10,
     qList: [], qi: 0, turn: null, revealed: {}, misses: 0, end: null, msg: '', ev: null, used: [],
   };
-  let status = 'wait';
+  if (S.phase === 'count') S.phase = 'ready';
+  let status = 'wait', cdT = null;
   const hist = [];
   history.replaceState(null, '', location.pathname + '?host=' + S.code + (LOCAL ? '&local=1' : ''));
   const net = hostNet(S.code, onMsg, st => { status = st; render(); });
@@ -190,7 +242,7 @@ function startHost(resume) {
   const Q = () => BANK[S.qList[S.qi]];
 
   function pub() {
-    const q = ['ready', 'buzz', 'answer', 'reveal'].includes(S.phase) ? Q() : null;
+    const q = ['ready', 'count', 'buzz', 'answer', 'reveal'].includes(S.phase) ? Q() : null;
     return {
       code: S.code, phase: S.phase, qi: S.qi, total: S.qList.length, turn: S.turn, misses: S.misses, end: S.end, msg: S.msg, ev: S.ev,
       players: S.players.map(p => ({ pid: p.pid, name: p.name, online: p.online })), score: S.score,
@@ -248,7 +300,10 @@ function startHost(resume) {
         S.players.forEach(p => S.score[p.pid] = 0);
       }, 'start');
     },
-    open(){ act(() => { S.phase = 'buzz'; S.msg = ''; }, 'open'); },
+    open(){
+      act(() => { S.phase = 'count'; S.msg = ''; }, 'count');
+      clearTimeout(cdT); cdT = setTimeout(() => { if (S.phase === 'count') { S.phase = 'buzz'; commit('open'); beep(990, .25, 'square'); } }, 3000);
+    },
     give(pid){ act(() => { S.phase = 'answer'; S.turn = pid; S.misses = 0; S.msg = `الحكم أعطى الدور لـ ${nm(pid)}`; }, 'buzz'); },
     swap(){
       const inGame = new Set(S.qList);
@@ -270,7 +325,7 @@ function startHost(resume) {
           S.turn = other(who); S.msg = `"${a.t}" صح (+${a.p}) بس في جواب أعلى منه — الدور لـ ${nm(S.turn)}`;
         }
       }, S.phase === 'answer' && !isTop ? 'pass' : 'hit');
-      if (S.phase === 'reveal') sfx.end(); else isTop ? sfx.hit() : sfx.pass();
+      if (S.phase === 'reveal') { sfx.end(); confetti(90); } else if (isTop) { sfx.hit(); confetti(40); } else sfx.pass();
     },
     wrong(){
       if (!S.turn) return;
@@ -288,7 +343,7 @@ function startHost(resume) {
         S.qi++; S.revealed = {}; S.turn = null; S.misses = 0; S.end = null; S.msg = '';
         S.phase = S.qi >= S.qList.length ? 'over' : 'ready';
       }, S.qi + 1 >= S.qList.length ? 'over' : 'next');
-      if (S.phase === 'over') sfx.end();
+      if (S.phase === 'over') { sfx.end(); confetti(220); }
     },
     again(){ act(() => { S.phase = 'lobby'; S.qList = []; S.qi = 0; S.msg = ''; S.players.forEach(p => S.score[p.pid] = 0); }, 'lobby'); },
     undo,
@@ -303,16 +358,11 @@ function startHost(resume) {
     const fn = A[b.dataset.a]; if (fn) fn(b.dataset.v != null ? (b.dataset.a === 'count' || b.dataset.a === 'pick' ? +b.dataset.v : b.dataset.v) : undefined);
   };
 
-  function scores() {
-    return `<div class="scores">${[0, 1].map(i => {
-      const p = S.players[i];
-      if (!p) return `<div class="sc"><span class="nm muted">بانتظار لاعب…</span></div>`;
-      return `<div class="sc p${i} ${S.turn === p.pid ? 'turn' : ''}"><div><div class="nm">${esc(p.name)}</div>${p.online ? '' : '<div class="off">مش متصل</div>'}</div><div class="pt">${S.score[p.pid] || 0}</div></div>`;
-    }).join('')}</div>`;
-  }
+  const scores = () => scoreBoard(S.players, S.score, S.turn, null);
 
   function render() {
     const bar = topBar(status);
+    countdown(S.phase === 'count');
     if (S.phase === 'lobby') return renderLobby(bar);
     if (S.phase === 'over') return renderOver(bar);
     const q = Q(), ready = S.players.length === 2;
@@ -321,26 +371,30 @@ function startHost(resume) {
     const rows = q.a.map((x, i) => {
       const by = S.revealed[i], bi = by != null ? idx(by) : -1;
       const cls = by != null ? `by${bi}` : (S.phase === 'reveal' ? 'miss' : (canPick && x.r === top ? 'top' : ''));
-      return `<li><button class="ans ${cls}" data-a="pick" data-v="${i}" ${!canPick || by != null ? 'disabled' : ''}>
+      const fl = by != null || S.phase === 'reveal' ? flipCls(S.qi + ':' + i) : '';
+      return `<li style="--d:${i}"><button class="ans ${cls} ${fl}" data-a="pick" data-v="${i}" ${!canPick || by != null ? 'disabled' : ''}>
         <span class="rk">${x.r}</span><span class="tx">${esc(x.t)}${by == null && canPick && x.r === top ? '<span class="tag">الأعلى</span>' : ''}${by != null ? ` <small>— ${esc(nm(by))}</small>` : ''}</span><span class="pts">${x.p} نقطة</span></button></li>`;
     }).join('');
     let ctrl = '', banner = '';
     if (S.phase === 'ready') {
       banner = `<div class="msg">اقرأ السؤال بصوت عالي، وبعدين افتح الكبسة</div>`;
-      ctrl = `<button data-a="open" ${ready ? '' : 'disabled'}>افتح الكبسة 🔔</button><button class="ghost" data-a="swap">بدّل السؤال</button>`;
+      ctrl = `<button class="hot" data-a="open" ${ready ? '' : 'disabled'}>افتح الكبسة</button><button class="ghost" data-a="swap">بدّل السؤال</button>`;
+    } else if (S.phase === 'count') {
+      banner = cdHtml();
     } else if (S.phase === 'buzz') {
-      banner = `<div class="msg">الكبسة مفتوحة… مين الأسرع؟</div>`;
+      banner = `<div class="msg live">الكبسة مفتوحة… مين الأسرع؟</div>`;
       ctrl = S.players.map((p, i) => `<button class="ghost" data-a="give" data-v="${esc(p.pid)}">أعطِ الدور لـ ${esc(p.name)}</button>`).join('') + `<button class="ghost" data-a="endq">ولا حدا كبس — أنهِ السؤال</button>`;
     } else if (S.phase === 'answer') {
       const ti = idx(S.turn);
-      banner = `<div class="turnbar p${ti}">الدور لـ ${esc(nm(S.turn))}</div>`;
+      banner = `<div class="turnbar p${ti}"><small>الدور لـ</small>${esc(nm(S.turn))}</div>`;
       ctrl = `<button class="bad" data-a="wrong">غلط / ما بعرف ✗</button><button class="ghost" data-a="endq">أنهِ السؤال</button>`;
     } else if (S.phase === 'reveal') {
-      ctrl = `<button data-a="next">${S.qi + 1 >= S.qList.length ? 'شوف النتيجة النهائية' : 'السؤال الجاي ←'}</button>`;
+      ctrl = `<button class="hot" data-a="next">${S.qi + 1 >= S.qList.length ? 'شوف النتيجة النهائية' : 'السؤال الجاي ←'}</button>`;
     }
     app.innerHTML = `${bar}${scores()}
-      <div class="qhead"><span>سؤال ${S.qi + 1} من ${S.qList.length}</span><span>${esc(q.cat)} · كود الغرفة ${esc(S.code)}</span></div>
-      <div class="qtext">${esc(q.q)}</div>
+      <div class="qcard"><div class="qhead"><span class="catb">${esc(q.cat)}</span><span>سؤال ${S.qi + 1} من ${S.qList.length} · غرفة ${esc(S.code)}</span></div>
+      <div class="prog"><i style="width:${(S.qi + 1) / S.qList.length * 100}%"></i></div>
+      <div class="qtext">${esc(q.q)}</div></div>
       ${S.msg ? `<div class="msg">${esc(S.msg)}</div>` : ''}${banner}
       ${canPick ? '<p class="muted">اكبس على الجواب اللي انحكى:</p>' : ''}
       <ol class="board">${rows}</ol>
@@ -362,31 +416,31 @@ function startHost(resume) {
           <p class="muted">اللي عنده التطبيق: يفتحه ويكبس "امسح باركود الحكم". واللي ما عنده: يمسح بكاميرا التلفون.</p>
           <div class="code">${esc(S.code)}</div>
           <div class="link">${esc(u)}</div>
-          <div class="row"><button class="ghost" style="background:var(--soft);color:var(--ink);flex:1" data-a="copy">انسخ اللينك</button><button class="ghost" style="background:var(--soft);color:var(--ink);flex:1" data-a="share">شارك</button></div>
+          <div class="row two"><button class="ghost" data-a="copy">انسخ اللينك</button><button class="ghost" data-a="share">شارك</button></div>
           <div id="flash" class="muted" aria-live="polite"></div>
         </div>
         <div class="card stack">
           <h2>اللاعبين (${S.players.length}/2)</h2>
           <div>${[0, 1].map(i => { const p = S.players[i]; return p
-            ? `<div class="slot"><span class="dot" style="background:var(--${i ? 'b' : 'a'})"></span><span style="flex:1">${esc(p.name)}</span>${p.online ? '' : '<small class="muted">مش متصل</small>'}<button class="ghost" style="min-height:36px;padding:4px 10px;background:#dde2fa;color:var(--ink)" data-a="remove" data-v="${esc(p.pid)}">شيل</button></div>`
-            : `<div class="slot muted">بانتظار لاعب ${i + 1}…</div>`; }).join('')}</div>
+            ? `<div class="slot p${i}"><span class="dot"></span><span class="grow">${esc(p.name)}</span>${p.online ? '' : '<small class="muted">مش متصل</small>'}<button class="ghost small" data-a="remove" data-v="${esc(p.pid)}">شيل</button></div>`
+            : `<div class="slot wait"><span class="dot"></span>بانتظار لاعب ${i + 1}…</div>`; }).join('')}</div>
           <h2>الفئات</h2>
           <div class="cats">${CATS.map(c => `<button class="chip ${S.cats.includes(c) ? 'on' : ''}" data-a="cat" data-v="${esc(c)}" aria-pressed="${S.cats.includes(c)}">${esc(c)} <small>(${counts[c]})</small></button>`).join('')}</div>
           <h2>عدد الأسئلة</h2>
           <div class="count">${[5, 10, 15, 20].map(n => `<button class="chip ${S.count === n ? 'on' : ''}" data-a="count" data-v="${n}">${n}</button>`).join('')}</div>
           <p class="muted">متوفر ${avail} سؤال بالفئات اللي اخترتها${avail < S.count ? ` — رح تلعبوا ${avail} بس` : ''}.</p>
-          <button class="wide" data-a="start" ${S.players.length === 2 && avail ? '' : 'disabled'}>يلا نبلش!</button>
+          <button class="wide hot" data-a="start" ${S.players.length === 2 && avail ? '' : 'disabled'}>يلا نبلش!</button>
           ${S.players.length < 2 ? '<p class="muted">لازم يدخل لاعبين عشان تبلش.</p>' : ''}
-          <button class="ghost wide" style="background:transparent;color:var(--ink);box-shadow:none" data-a="quit">سكّر الغرفة</button>
+          <button class="link-btn wide" data-a="quit">سكّر الغرفة</button>
         </div>
       </div>`;
   }
 
   function renderOver(bar) {
     const [a, b] = S.players, sa = S.score[a?.pid] || 0, sb = S.score[b?.pid] || 0;
-    const title = sa === sb ? 'تعادل!' : `الفايز: ${esc((sa > sb ? a : b).name)}`;
-    app.innerHTML = `${bar}<div class="winner"><div class="big">${title}</div></div>${scores()}
-      <div class="controls"><button data-a="again">لعبة جديدة بنفس اللاعبين</button><button class="ghost" data-a="undo" ${hist.length ? '' : 'disabled'}>↶ تراجع</button><button class="ghost" data-a="quit">سكّر الغرفة</button></div>`;
+    const title = sa === sb ? 'تعادل!' : esc((sa > sb ? a : b).name);
+    app.innerHTML = `${bar}<div class="winner"><div class="trophy" aria-hidden="true"></div><p>${sa === sb ? 'ما حدا ربح' : 'الفايز'}</p><div class="big">${title}</div></div>${scores()}
+      <div class="controls"><button class="hot" data-a="again">لعبة جديدة بنفس اللاعبين</button><button class="ghost" data-a="undo" ${hist.length ? '' : 'disabled'}>↶ تراجع</button><button class="ghost" data-a="quit">سكّر الغرفة</button></div>`;
   }
 
   commit();
@@ -415,24 +469,20 @@ function startPlayer(code) {
       if (lastEv) {
         const k = S.ev.k, mine = S.turn === pid;
         if (k === 'buzz') { mine ? (sfx.buzz(), vibrate(200)) : sfx.pass(); }
-        else if (k === 'open') { beep(990, .1); vibrate(80); }
-        else if (k === 'hit') sfx.hit();
+        else if (k === 'open') { beep(990, .25, 'square'); vibrate(120); }
+        else if (k === 'hit') { sfx.hit(); if (S.phase === 'reveal') confetti(90); else if (prev && prev.turn === S.turn) confetti(40); }
         else if (k === 'pass') { sfx.pass(); if (mine) vibrate([80, 60, 80]); }
         else if (k === 'miss') { sfx.miss(); if (mine) vibrate([80, 60, 80]); }
-        else if (k === 'over' || (k === 'end')) sfx.end();
+        else if (k === 'end') sfx.end();
+        else if (k === 'over') { sfx.end(); const w = winnerOf(); if (!w || w === pid) confetti(220); }
       }
       lastEv = S.ev.n;
     }
     render();
   }
 
-  function scores() {
-    return `<div class="scores">${[0, 1].map(i => {
-      const p = S.players[i];
-      if (!p) return `<div class="sc"><span class="nm muted">بانتظار لاعب…</span></div>`;
-      return `<div class="sc p${i} ${S.turn === p.pid ? 'turn' : ''}"><div><div class="nm">${esc(p.name)}${p.pid === pid ? ' (إنت)' : ''}</div></div><div class="pt">${S.score[p.pid] || 0}</div></div>`;
-    }).join('')}</div>`;
-  }
+  const scores = () => scoreBoard(S.players, S.score, S.turn, pid);
+  const winnerOf = () => { const [a, b] = S.players; if (!a || !b) return null; const sa = S.score[a.pid] || 0, sb = S.score[b.pid] || 0; return sa === sb ? null : (sa > sb ? a.pid : b.pid); };
 
   app.onsubmit = e => {
     e.preventDefault();
@@ -452,6 +502,7 @@ function startPlayer(code) {
 
   function render() {
     const bar = topBar(status);
+    countdown(!!S && S.phase === 'count');
     if (kicked) { app.innerHTML = `${bar}<div class="card"><h2>الحكم شالك من اللعبة</h2><p>بتقدر تدخل من جديد بكتابة اسمك.</p></div>${nameForm()}`; return; }
     if (!name) { app.innerHTML = `${bar}${nameForm()}`; return; }
     if (!S) { app.innerHTML = `${bar}<div class="card"><h2>أهلاً ${esc(name)}</h2><p>عم نتصل بالحكم (غرفة ${esc(code)})… تأكد إن صفحة الحكم مفتوحة.</p></div>`; return; }
@@ -462,40 +513,43 @@ function startPlayer(code) {
       return;
     }
     if (S.phase === 'lobby') {
-      app.innerHTML = `${bar}<div class="card stack" style="text-align:center"><h2>إنت جوا يا ${esc(m.name)}!</h2><p>استنى الحكم يختار الفئات ويبلش.</p><button id="rename" class="ghost" style="background:var(--soft);color:var(--ink)">غيّر اسمي</button></div><div style="margin-top:14px">${scores()}</div>`;
+      app.innerHTML = `${bar}<div class="card stack center"><div class="hero-buzz small" aria-hidden="true"><span>١</span></div><h2>إنت جوا يا ${esc(m.name)}!</h2><p>استنى الحكم يختار الفئات ويبلش.</p><button id="rename" class="ghost">غيّر اسمي</button></div><div class="gap">${scores()}</div>`;
       return;
     }
     if (S.phase === 'over') {
       const [a, b] = S.players, sa = S.score[a.pid] || 0, sb = S.score[b?.pid] || 0;
-      const title = sa === sb ? 'تعادل!' : ((sa > sb ? a : b).pid === pid ? 'مبروك! إنت الفايز 🏆' : `الفايز: ${esc((sa > sb ? a : b).name)}`);
-      app.innerHTML = `${bar}<div class="winner"><div class="big">${title}</div></div>${scores()}<p class="muted" style="text-align:center">استنى الحكم يبلش لعبة جديدة.</p>`;
+      const w = sa === sb ? null : (sa > sb ? a : b);
+      const sub = !w ? 'ما حدا ربح' : (w.pid === pid ? 'مبروك! إنت الفايز' : 'الفايز');
+      app.innerHTML = `${bar}<div class="winner"><div class="trophy" aria-hidden="true"></div><p>${sub}</p><div class="big">${w ? esc(w.name) : 'تعادل!'}</div></div>${scores()}<p class="muted center">استنى الحكم يبلش لعبة جديدة.</p>`;
       return;
     }
     const q = S.q;
     let mid = '';
-    if (S.phase === 'ready') mid = `<div class="buzzwrap"><button id="buzz" class="buzz" disabled>استعد</button></div><p style="text-align:center">الحكم عم يقرأ السؤال… الكبسة بتفتح بعد شوي</p>`;
+    if (S.phase === 'ready') mid = `<div class="buzzwrap"><button id="buzz" class="buzz" disabled>استعد</button></div><p class="center">الحكم عم يقرأ السؤال… الكبسة بتفتح بعد شوي</p>`;
+    else if (S.phase === 'count') mid = cdHtml();
     else if (S.phase === 'buzz') mid = `<div class="buzzwrap"><button id="buzz" class="buzz ${pressed ? '' : 'live'}" ${pressed ? 'disabled' : ''}>${pressed ? 'كبست!' : 'اكبس!'}</button></div>`;
     else if (S.phase === 'answer') {
       const mine = S.turn === pid;
-      mid = `<div class="turnbar p${idx(S.turn)}">${mine ? 'دورك! احكي جوابك بصوت عالي 🎤' : `الدور لـ ${esc(nm(S.turn))}`}</div>`;
+      mid = mine ? `<div class="turnbar p${idx(S.turn)} mine"><small>دورك!</small>احكي جوابك بصوت عالي</div>` : `<div class="turnbar p${idx(S.turn)}"><small>الدور لـ</small>${esc(nm(S.turn))}</div>`;
     }
     app.innerHTML = `${bar}${scores()}
-      <div class="qhead"><span>سؤال ${S.qi + 1} من ${S.total}</span><span>${esc(q.cat)}</span></div>
-      <div class="qtext">${esc(q.q)}</div>
+      <div class="qcard"><div class="qhead"><span class="catb">${esc(q.cat)}</span><span>سؤال ${S.qi + 1} من ${S.total}</span></div>
+      <div class="prog"><i style="width:${(S.qi + 1) / S.total * 100}%"></i></div>
+      <div class="qtext">${esc(q.q)}</div></div>
       ${S.msg ? `<div class="msg">${esc(S.msg)}</div>` : ''}
       ${mid}
       ${board(q)}`;
   }
   function board(q) {
-    return `<ol class="board">${q.slots.map(s => {
-      const cls = s.t == null ? 'hidden' : (s.by != null ? 'by' + idx(s.by) : 'miss');
-      return `<li><div class="ans ${cls}"><span class="rk">${s.r}</span><span class="tx">${s.t == null ? '• • •' : esc(s.t) + (s.by != null ? ` <small>— ${esc(nm(s.by))}</small>` : '')}</span><span class="pts">${s.p} نقطة</span></div></li>`;
+    return `<ol class="board">${q.slots.map((s, i) => {
+      const cls = s.t == null ? 'hidden' : (s.by != null ? 'by' + idx(s.by) : 'miss') + ' ' + flipCls(S.qi + ':' + i);
+      return `<li style="--d:${i}"><div class="ans ${cls}"><span class="rk">${s.r}</span><span class="tx">${s.t == null ? '• • •' : esc(s.t) + (s.by != null ? ` <small>— ${esc(nm(s.by))}</small>` : '')}</span><span class="pts">${s.p} نقطة</span></div></li>`;
     }).join('')}</ol>`;
   }
-  function spectate() { return S.q ? `<div class="qtext" style="margin-top:14px">${esc(S.q.q)}</div>${S.msg ? `<div class="msg">${esc(S.msg)}</div>` : ''}${board(S.q)}` : ''; }
+  function spectate() { return S.q ? `<div class="qcard gap"><div class="qtext">${esc(S.q.q)}</div></div>${S.msg ? `<div class="msg">${esc(S.msg)}</div>` : ''}${board(S.q)}` : ''; }
   function nameForm() {
     const last = store.get('min-alawwal-lastname') || '';
-    return `<form class="card stack" style="margin-top:14px"><h2>شو اسمك؟</h2><p>غرفة <b dir="ltr">${esc(code)}</b></p>
+    return `<form class="card stack gap"><h2>شو اسمك؟</h2><p>غرفة <b dir="ltr">${esc(code)}</b></p>
       <input id="nameIn" type="text" maxlength="20" placeholder="اسمك أو اسم فريقك" value="${esc(last)}" autocomplete="nickname"><button class="wide">ادخل اللعبة</button></form>`;
   }
   render();
