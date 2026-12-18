@@ -265,3 +265,6 @@ details summary{cursor:pointer;font-weight:800;color:var(--muted);min-height:32p
 .kingline{font-size:17px;margin:4px 0 0}
 
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.decide{display:flex;flex-direction:column;gap:4px;margin:10px 0;padding:10px 14px;border-radius:16px;background:rgba(255,200,61,.08);border:1px dashed rgba(255,200,61,.5);font-size:14px}
+.decide b{font-family:Lalezar,sans-serif;font-weight:400;font-size:28px;color:var(--red);text-align:center}
+.decide.up{border:2px solid var(--red);background:rgba(255,49,80,.14);animation:beat 1.2s ease-in-out infinite}
