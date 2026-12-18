@@ -19,7 +19,10 @@ const BANK = (window.QUESTIONS || []).map((q, id) => {
   a.forEach(x => x.p = a.length + 1 - x.r);
   return { ...q, id, a };
 });
-const CATS = [...new Set(BANK.map(q => q.cat))];
+const FOOTBALL = ['ريال مدريد', 'برشلونة', 'الدوري الإسباني', 'الدوري الإنجليزي', 'دوري الأبطال', 'كأس العالم', 'كرة قدم عامة'];
+const ORDER = [...FOOTBALL, 'رياضة', 'جغرافيا', 'تاريخ', 'علوم', 'دين', 'أفلام', 'تكنولوجيا', 'ألعاب وتسلية', 'لغة عربية', 'منوعات'];
+const rank = c => { const i = ORDER.indexOf(c); return i < 0 ? 99 : i; };
+const CATS = [...new Set(BANK.map(q => q.cat))].sort((a, b) => rank(a) - rank(b));
 
 // ============ ثوابت اللعبة ============
 const JOKERS = { dbl: 'دبل ×2', pass: 'مرّر', hint: 'تلميح' };
@@ -428,6 +431,7 @@ function startHost(resume) {
   // --- أفعال الحكم ---
   const A = {
     cat(c){ S.cats = S.cats.includes(c) ? S.cats.filter(x => x !== c) : [...S.cats, c]; commit(); },
+    cats(k){ S.cats = k === 'all' ? CATS.slice() : k === 'ball' ? CATS.filter(c => FOOTBALL.includes(c)) : k === 'noball' ? CATS.filter(c => !FOOTBALL.includes(c)) : []; commit(); },
     count(n){ S.count = n; commit(); },
     timer(n){ S.set.timer = n; commit(); },
     tog(k){ if (k === 'jokers' || k === 'golden') { S.set[k] = !S.set[k]; commit(); } },
@@ -617,7 +621,8 @@ function startHost(resume) {
             ? `<div class="slot p${i}"><span class="dot"></span><span class="grow">${esc(p.name)}</span>${p.online ? '' : '<small class="muted">مش متصل</small>'}<button class="ghost small" data-a="remove" data-v="${esc(p.pid)}">شيل</button></div>`
             : `<div class="slot wait"><span class="dot"></span>بانتظار لاعب ${i + 1}…</div>`; }).join('')}</div>
           <h2>الفئات</h2>
-          <div class="cats">${CATS.map(c => `<button class="chip ${S.cats.includes(c) ? 'on' : ''}" data-a="cat" data-v="${esc(c)}" aria-pressed="${S.cats.includes(c)}">${esc(c)} <small>(${counts[c]})</small></button>`).join('')}</div>
+          <div class="cats quick"><button class="chip" data-a="cats" data-v="all">الكل</button><button class="chip" data-a="cats" data-v="ball">⚽ كورة بس</button><button class="chip" data-a="cats" data-v="noball">بدون كورة</button><button class="chip" data-a="cats" data-v="none">ولا إشي</button></div>
+          <div class="cats">${CATS.map(c => `<button class="chip ${S.cats.includes(c) ? 'on' : ''} ${FOOTBALL.includes(c) ? 'ball' : ''}" data-a="cat" data-v="${esc(c)}" aria-pressed="${S.cats.includes(c)}">${esc(c)} <small>(${counts[c]})</small></button>`).join('')}</div>
           <h2>عدد الأسئلة</h2>
           <div class="count">${[5, 10, 15, 20].map(n => `<button class="chip ${S.count === n ? 'on' : ''}" data-a="count" data-v="${n}">${n}</button>`).join('')}</div>
           <h2>وقت الجواب</h2>

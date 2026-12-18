@@ -165,6 +165,8 @@ button.ans:active{transform:translateY(3px)}
 .chip{background:var(--soft);color:#fff;box-shadow:0 3px 0 #120638;min-height:44px;font-size:15px;border:2px solid transparent}
 .chip.on{background:linear-gradient(#ffd866,var(--gold));color:#2a1200;box-shadow:0 3px 0 var(--gold2)}
 .chip small{opacity:.7;font-weight:600}
+.chip.ball::before{content:"⚽";margin-inline-end:4px}
+.cats.quick .chip{min-height:38px;font-size:13px;background:transparent;border:1px dashed var(--line);box-shadow:none}
 
 /* الكبسة */
 .buzzwrap{display:grid;place-items:center;padding:24px 0 30px}
